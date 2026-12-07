@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -143,6 +144,62 @@ class CheckerTests(unittest.TestCase):
             self.assertEqual((rc, result["status"], result["reason"]), (2, "unknown", "setup_unavailable"))
             self.assertIn(label, result["message"])
             self.assertNotIn("sensitive path", output.getvalue())
+
+    def test_checksum_match_inspects_the_verified_copy_and_removes_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "candidate.apk"
+            payload = b"fixture" * 200_000
+            source.write_bytes(payload)
+            digest = hashlib.sha256(payload).hexdigest()
+            paths = []
+
+            def inspect(path, commands):
+                paths.append(path)
+                if len(paths) == 1:
+                    # Simulate a download being replaced after the checksum was read.
+                    source.write_bytes(b"new file")
+                    return self.current
+                self.assertNotEqual(path, source)
+                self.assertEqual(path.read_bytes(), payload)
+                return self.same_signer
+
+            with patch.object(check, "sdk_commands"), patch.object(check, "inspect", side_effect=inspect), \
+                 contextlib.redirect_stdout(io.StringIO()) as output:
+                rc = check.main(["installed.apk", str(source), "--expected-sha256", digest.upper(), "--json"])
+
+            self.assertEqual(rc, 0)
+            result = json.loads(output.getvalue())
+            self.assertEqual((result["status"], result["reason"]), ("pass", "file_checks_passed"))
+            self.assertIn("Candidate SHA-256 matched.", result["message"])
+            self.assertFalse(paths[-1].exists())
+
+    def test_checksum_failures_do_not_run_the_sdk(self):
+        with tempfile.TemporaryDirectory(prefix="apk-checker-private-") as tmp:
+            source = Path(tmp) / "candidate.apk"
+            source.write_bytes(b"disposable fixture")
+            for path, expected in [
+                (source, (1, "refused", "checksum_mismatch")),
+                (Path(tmp) / "missing.apk", (2, "unknown", "checksum_unavailable")),
+            ]:
+                with self.subTest(path=path), patch.object(check, "sdk_commands") as sdk, \
+                     contextlib.redirect_stdout(io.StringIO()) as output:
+                    rc = check.main(["installed.apk", str(path), "--expected-sha256", "0" * 64, "--json"])
+                sdk.assert_not_called()
+                result = json.loads(output.getvalue())
+                self.assertEqual((rc, result["status"], result["reason"]), expected)
+                self.assertNotIn(Path(tmp).name, output.getvalue())
+
+    def test_checksum_flag_rejects_invalid_digest_and_setup_only(self):
+        for args, message in [
+            (["a.apk", "b.apk", "--expected-sha256", "g" * 64], "64 hexadecimal characters"),
+            (["a.apk", "b.apk", "--expected-sha256", "a" * 63], "64 hexadecimal characters"),
+            (["--check-setup", "--expected-sha256", "a" * 64], "does not take --expected-sha256"),
+        ]:
+            with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()) as error, \
+                 self.assertRaises(SystemExit) as stopped:
+                check.main(args)
+            self.assertEqual(stopped.exception.code, 2)
+            self.assertIn(message, error.getvalue())
 
     def test_missing_apk_does_not_run_tools(self):
         with patch.object(check.subprocess, "run") as run, self.assertRaises(check.InspectionError):

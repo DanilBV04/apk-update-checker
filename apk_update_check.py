@@ -1,7 +1,9 @@
 """Compare two local Android APK files without installing either one."""
 
 import argparse
-from dataclasses import asdict, dataclass
+from contextlib import ExitStack
+from dataclasses import asdict, dataclass, replace
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 VERSION = "0.1.0"
 PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+")
@@ -189,20 +192,57 @@ def check_setup(build_tools: Path | None) -> Result:
     return Result("pass", "setup_ready", "aapt and apksigner can run. No APK was checked.")
 
 
-def check_pair(installed: Path, candidate: Path, build_tools: Path | None) -> Result:
+def expected_digest(value: str) -> str:
+    if not DIGEST.fullmatch(value):
+        raise argparse.ArgumentTypeError("expected exactly 64 hexadecimal characters")
+    return value.lower()
+
+
+def snapshot_candidate(candidate: Path, snapshot: Path) -> str:
+    if not candidate.is_file():
+        raise OSError("Expected a regular APK file")
+    digest = hashlib.sha256()
+    with candidate.open("rb") as source, snapshot.open("wb") as copy:
+        while chunk := source.read(1024 * 1024):
+            digest.update(chunk)
+            copy.write(chunk)
+    return digest.hexdigest()
+
+
+def check_pair(
+    installed: Path, candidate: Path, build_tools: Path | None,
+    expected_sha256: str | None = None,
+) -> Result:
     before = after = None
     try:
         side = "Installed APK"
         require_apk_extension(installed)
         side = "Candidate APK"
         require_apk_extension(candidate)
-        side = "SDK setup"
-        commands = sdk_commands(build_tools)
-        side = "Installed APK"
-        before = inspect(installed, commands)
-        side = "Candidate APK"
-        after = inspect(candidate, commands)
-        return compare(before, after)
+        with ExitStack() as cleanup:
+            if expected_sha256 is not None:
+                try:
+                    folder = cleanup.enter_context(tempfile.TemporaryDirectory(prefix="apk-checker-"))
+                    snapshot = Path(folder) / "candidate.apk"
+                    actual = snapshot_candidate(candidate, snapshot)
+                except OSError:
+                    return Result("unknown", "checksum_unavailable",
+                                  "Could not copy and hash the candidate APK. Check file access and temporary disk space.")
+                if actual != expected_sha256:
+                    return Result("refused", "checksum_mismatch",
+                                  "The candidate APK does not match the expected SHA-256 checksum.")
+                # Inspect the same bytes that were hashed, even if the original path changes.
+                candidate = snapshot
+            side = "SDK setup"
+            commands = sdk_commands(build_tools)
+            side = "Installed APK"
+            before = inspect(installed, commands)
+            side = "Candidate APK"
+            after = inspect(candidate, commands)
+            result = compare(before, after)
+            if result.status == "pass" and expected_sha256 is not None:
+                return replace(result, message="Candidate SHA-256 matched. " + result.message)
+            return result
     except Refused as exc:
         return Result("refused", "invalid_signature", f"{side}: {exc}", before, after)
     except (InspectionError, OSError) as exc:
@@ -216,17 +256,21 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("candidate", nargs="?", type=Path, help="newer APK to check")
     p.add_argument("--build-tools", type=Path, help="directory containing aapt and lib/apksigner.jar")
     p.add_argument("--check-setup", action="store_true", help="check the Android tools without APK inputs")
+    p.add_argument("--expected-sha256", type=expected_digest, metavar="HEX",
+                   help="trusted SHA-256 checksum for the candidate APK (64 hexadecimal characters)")
     p.add_argument("--json", action="store_true", help="machine-readable result")
     p.add_argument("--version", action="version", version=VERSION)
     args = p.parse_args(argv)
     if args.check_setup:
         if args.installed is not None or args.candidate is not None:
             p.error("--check-setup does not take APK arguments")
+        if args.expected_sha256 is not None:
+            p.error("--check-setup does not take --expected-sha256")
         outcome = check_setup(args.build_tools)
     else:
         if args.installed is None or args.candidate is None:
             p.error("provide both installed and candidate APKs, or use --check-setup")
-        outcome = check_pair(args.installed, args.candidate, args.build_tools)
+        outcome = check_pair(args.installed, args.candidate, args.build_tools, args.expected_sha256)
     if args.json:
         print(json.dumps(asdict(outcome), sort_keys=True))
     else:

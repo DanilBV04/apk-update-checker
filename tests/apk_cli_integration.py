@@ -104,16 +104,29 @@ def exercise(root, build_tools, android_jar):
         if not required.is_file():
             raise RuntimeError(f"Required SDK file not found: {required}")
     signer = [jdk_tool("java"), "-jar", signer_jar]
-    cases = build_fixtures(root, aapt, signer, jdk_tool("keytool"), android_jar)
+    baseline = build_fixtures(root, aapt, signer, jdk_tool("keytool"), android_jar)
+    cases = [(*case, []) for case in baseline]
+    _, installed, newer, _ = baseline[0]
+    _, _, wrong_signer, _ = baseline[1]
+    cases += [
+        ("matching checksum", installed, newer, (0, "pass", "file_checks_passed"),
+         ["--expected-sha256", hashlib.sha256(newer.read_bytes()).hexdigest().upper()]),
+        ("wrong checksum", installed, newer, (1, "refused", "checksum_mismatch"),
+         ["--expected-sha256", hashlib.sha256(installed.read_bytes()).hexdigest()]),
+        ("matching checksum does not bypass signer", installed, wrong_signer, (1, "refused", "signer_mismatch"),
+         ["--expected-sha256", hashlib.sha256(wrong_signer.read_bytes()).hexdigest()]),
+        ("candidate unavailable for checksum", installed, root / "missing.apk", (2, "unknown", "checksum_unavailable"),
+         ["--expected-sha256", "0" * 64]),
+    ]
 
     def fingerprints():
         return {p.name: hashlib.sha256(p.read_bytes()).digest() for p in root.glob("*.apk")}
 
     before = fingerprints()
-    for name, installed, candidate, expected in cases:
+    for name, installed, candidate, expected, options in cases:
         result = run(
             [sys.executable, "-B", CHECKER, installed, candidate,
-             "--build-tools", build_tools, "--json"],
+             "--build-tools", build_tools, "--json", *options],
             root,
         )
         report = json.loads(result.stdout)
