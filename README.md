@@ -87,7 +87,7 @@ To view the package ID, version code, and verified signing certificate of a loca
 python apk_update_check.py --inspect installed.apk
 ```
 
-Add `--json` for the same metadata in the `candidate` field, with `installed` set to `null`. A successful inspection does not establish that the APK is trusted or that an update will work. Compare two APKs for an update verdict.
+Add `--json` for the same metadata in the `candidate` field, with `installed` set to `null`. A successful inspection does not establish that the APK is trusted or that an update will work. Compare two APKs for an update verdict. You can also combine `--inspect installed.apk` with `--expected-sha256 HEX` to check a single download against a trusted checksum without needing an older APK. The inspected copy must still pass signature verification.
 
 ### Check a device’s Android API level
 

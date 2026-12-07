@@ -260,6 +260,34 @@ def snapshot_candidate(candidate: Path, snapshot: Path) -> str:
     return digest.hexdigest()
 
 
+class ChecksumMismatch(InspectionError):
+    """The local copy differs from the trusted digest."""
+
+
+class ChecksumUnavailable(InspectionError):
+    """The file could not be copied and hashed."""
+
+
+def checked_copy(path: Path, expected: str, cleanup: ExitStack) -> Path:
+    try:
+        folder = cleanup.enter_context(tempfile.TemporaryDirectory(prefix="apk-checker-"))
+        copied = Path(folder) / "candidate.apk"
+        actual = snapshot_candidate(path, copied)
+    except OSError:
+        raise ChecksumUnavailable from None
+    if actual != expected:
+        raise ChecksumMismatch
+    # Inspect the same bytes that were hashed.
+    return copied
+
+
+def checksum_failure(error: ChecksumMismatch | ChecksumUnavailable, label: str) -> Result:
+    if isinstance(error, ChecksumMismatch):
+        return Result("refused", "checksum_mismatch", f"The {label} does not match the expected SHA-256 checksum.")
+    return Result("unknown", "checksum_unavailable",
+                  f"Could not copy and hash the {label}. Check file access and temporary disk space.")
+
+
 def check_pair(
     installed: Path, candidate: Path, build_tools: Path | None,
     expected_sha256: str | None = None,
@@ -275,18 +303,7 @@ def check_pair(
         require_apk_extension(candidate)
         with ExitStack() as cleanup:
             if expected_sha256 is not None:
-                try:
-                    folder = cleanup.enter_context(tempfile.TemporaryDirectory(prefix="apk-checker-"))
-                    snapshot = Path(folder) / "candidate.apk"
-                    actual = snapshot_candidate(candidate, snapshot)
-                except OSError:
-                    return Result("unknown", "checksum_unavailable",
-                                  "Could not copy and hash the candidate APK. Check file access and temporary disk space.")
-                if actual != expected_sha256:
-                    return Result("refused", "checksum_mismatch",
-                                  "The candidate APK does not match the expected SHA-256 checksum.")
-                # Inspect the same bytes that were hashed, even if the original path changes.
-                candidate = snapshot
+                candidate = checked_copy(candidate, expected_sha256, cleanup)
             side = "SDK setup"
             commands = sdk_commands(build_tools)
             side = "Installed APK"
@@ -315,6 +332,8 @@ def check_pair(
             if result.status == "pass" and expected_sha256 is not None:
                 return replace(result, message="Candidate SHA-256 matched. " + result.message)
             return result
+    except (ChecksumMismatch, ChecksumUnavailable) as exc:
+        return checksum_failure(exc, "candidate APK")
     except UnsupportedSplit as exc:
         return Result("unknown", "unsupported_split", f"{side}: {exc}", before, after)
     except UnsupportedSigners as exc:
@@ -326,16 +345,21 @@ def check_pair(
         return Result("unknown", "cannot_inspect", f"{side}: {detail}", before, after)
 
 
-def inspect_single(path: Path, build_tools: Path | None) -> Result:
+def inspect_single(path: Path, build_tools: Path | None, expected_sha256: str | None = None) -> Result:
     side = "APK"
     try:
         require_apk_extension(path)
-        if not path.is_file():
-            raise InspectionError("Provide an existing local .apk file.")
-        side = "SDK setup"
-        commands = sdk_commands(build_tools)
-        side = "APK"
-        apk = inspect(path, commands)
+        with ExitStack() as cleanup:
+            if expected_sha256 is not None:
+                path = checked_copy(path, expected_sha256, cleanup)
+            elif not path.is_file():
+                raise InspectionError("Provide an existing local .apk file.")
+            side = "SDK setup"
+            commands = sdk_commands(build_tools)
+            side = "APK"
+            apk = inspect(path, commands)
+    except (ChecksumMismatch, ChecksumUnavailable) as exc:
+        return checksum_failure(exc, "APK")
     except UnsupportedSplit as exc:
         return Result("unknown", "unsupported_split", f"{side}: {exc}")
     except UnsupportedSigners as exc:
@@ -345,8 +369,10 @@ def inspect_single(path: Path, build_tools: Path | None) -> Result:
     except (InspectionError, OSError) as exc:
         detail = str(exc) if isinstance(exc, InspectionError) else "Cannot access a local input."
         return Result("unknown", "cannot_inspect", f"{side}: {detail}")
-    return Result("pass", "apk_inspected", "APK signature verified. No update comparison was made.",
-                  candidate=apk)
+    message = "APK signature verified. No update comparison was made."
+    if expected_sha256 is not None:
+        message = "APK SHA-256 matched. " + message
+    return Result("pass", "apk_inspected", message, candidate=apk)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -358,7 +384,7 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--check-setup", action="store_true", help="check the Android tools without APK inputs")
     mode.add_argument("--inspect", type=Path, metavar="APK", help="inspect a single APK without comparing an update")
     p.add_argument("--expected-sha256", type=expected_digest, metavar="HEX",
-                   help="trusted SHA-256 checksum for the candidate APK (64 hexadecimal characters)")
+                   help="trusted SHA-256 checksum for the candidate or inspected APK (64 hexadecimal characters)")
     p.add_argument("--expected-package", type=expected_package, metavar="APPLICATION_ID",
                    help="require both APKs to have this Android application ID")
     p.add_argument("--expected-signer-sha256", type=expected_signer_fingerprint, metavar="FINGERPRINT",
@@ -383,11 +409,11 @@ def main(argv: list[str] | None = None) -> int:
     elif args.inspect is not None:
         if args.installed is not None or args.candidate is not None:
             p.error("--inspect does not take positional APK arguments")
-        if any(x is not None for x in (args.expected_sha256, args.expected_package, args.expected_signer_sha256)):
-            p.error("--inspect does not take --expected-* comparison options")
+        if any(x is not None for x in (args.expected_package, args.expected_signer_sha256)):
+            p.error("--inspect does not take --expected-package or --expected-signer-sha256")
         if args.device_api is not None:
             p.error("--inspect does not take --device-api")
-        outcome = inspect_single(args.inspect, args.build_tools)
+        outcome = inspect_single(args.inspect, args.build_tools, args.expected_sha256)
     else:
         if args.installed is None or args.candidate is None:
             p.error("provide both installed and candidate APKs, or use --check-setup")
