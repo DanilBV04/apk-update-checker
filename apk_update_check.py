@@ -76,7 +76,17 @@ def parse_signer(output: str) -> str:
 def sdk_commands(explicit: Path | None) -> tuple[list[str], list[str]]:
     exe = "aapt.exe" if os.name == "nt" else "aapt"
     if explicit is not None:
-        choices = [explicit.resolve()]
+        path = explicit.resolve()
+        if not path.is_dir():
+            raise InspectionError(
+                "--build-tools directory not found. Use an installed build-tools/<version> directory."
+            )
+        missing = [name for name in (exe, "lib/apksigner.jar") if not (path / name).is_file()]
+        if missing:
+            raise InspectionError(
+                f"--build-tools is missing {', '.join(missing)}. "
+                "Use the build-tools/<version> directory, not the SDK root or platform-tools."
+            )
     else:
         roots = [Path(os.environ[key]) for key in ("ANDROID_HOME", "ANDROID_SDK_ROOT") if os.environ.get(key)]
         if os.name == "nt" and os.environ.get("LOCALAPPDATA"):
@@ -90,9 +100,13 @@ def sdk_commands(explicit: Path | None) -> tuple[list[str], list[str]]:
                 stable = [(tuple(map(int, m.groups())), d.resolve()) for d in directory.iterdir()
                           if (m := SDK_VERSION.fullmatch(d.name))]
                 choices.extend(path for _, path in sorted(stable, reverse=True))
-    path = next((d for d in choices if (d / exe).is_file() and (d / "lib" / "apksigner.jar").is_file()), None)
-    if path is None:
-        raise InspectionError("Install Android SDK Build Tools and set ANDROID_HOME or pass --build-tools.")
+        path = next((d for d in choices if (d / exe).is_file() and (d / "lib" / "apksigner.jar").is_file()), None)
+        if path is None:
+            raise InspectionError(
+                "No complete Android SDK Build Tools installation found. "
+                "Install Build Tools (not Platform Tools), then set ANDROID_HOME to the SDK root "
+                "or pass --build-tools with an installed build-tools/<version> directory."
+            )
     java = shutil.which("java")
     if os.environ.get("JAVA_HOME"):
         home_java = Path(os.environ["JAVA_HOME"]) / "bin" / ("java.exe" if os.name == "nt" else "java")

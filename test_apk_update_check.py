@@ -1,7 +1,9 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -58,6 +60,37 @@ class CheckerTests(unittest.TestCase):
             self.assertEqual(rc, code)
             self.assertEqual(json.loads(output.getvalue())["status"], status)
             self.assertNotIn("/private/", output.getvalue())
+
+    def test_bad_build_tools_override_has_actionable_diagnostic(self):
+        aapt = "aapt.exe" if os.name == "nt" else "aapt"
+        with tempfile.TemporaryDirectory(prefix="apk-checker-private-") as tmp:
+            root = Path(tmp)
+            (root / "build-tools").mkdir()
+            partial = root / "build-tools" / "36.0.0"
+            partial.mkdir()
+            (partial / aapt).touch()
+            cases = [
+                (root / "missing", "directory not found"),
+                (root, f"missing {aapt}, lib/apksigner.jar"),
+                (partial, "missing lib/apksigner.jar"),
+            ]
+            for path, message in cases:
+                with self.subTest(message=message), contextlib.redirect_stdout(io.StringIO()) as output:
+                    rc = check.main(["installed.apk", "candidate.apk", "--build-tools", str(path), "--json"])
+                result = json.loads(output.getvalue())
+                self.assertEqual((rc, result["status"], result["reason"]), (2, "unknown", "cannot_inspect"))
+                self.assertIn(message, result["message"])
+                self.assertNotIn(root.name, result["message"])
+
+    def test_missing_sdk_explains_the_two_path_types(self):
+        with patch.dict(os.environ, {}, clear=True), patch.object(check.sys, "platform", "linux"), \
+             contextlib.redirect_stdout(io.StringIO()) as output:
+            rc = check.main(["installed.apk", "candidate.apk", "--json"])
+        result = json.loads(output.getvalue())
+        self.assertEqual((rc, result["status"], result["reason"]), (2, "unknown", "cannot_inspect"))
+        self.assertIn("Build Tools (not Platform Tools)", result["message"])
+        self.assertIn("ANDROID_HOME to the SDK root", result["message"])
+        self.assertIn("--build-tools with an installed build-tools/<version>", result["message"])
 
     def test_missing_apk_does_not_run_tools(self):
         with patch.object(check.subprocess, "run") as run, self.assertRaises(check.InspectionError):
