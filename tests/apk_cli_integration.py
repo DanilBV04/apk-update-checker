@@ -79,6 +79,16 @@ def build_fixtures(root, aapt, signer, keytool, android_jar):
 
     installed = build("installed", 7, "first")
     newer = build("newer", 8, "first")
+    unsigned_pair = build("multi-signer-input", 8)
+    multi_signer = root / "multi-signer.apk"
+    # APK Signature Scheme v2 supports multiple signers without signer rotation.
+    def signer_args(alias):
+        return ["--ks", f"{alias}.p12", "--ks-key-alias", alias,
+                "--ks-pass", f"pass:{password}", "--key-pass", f"pass:{password}"]
+    tool([*signer, "sign", "--v3-signing-enabled", "false", "--v4-signing-enabled", "false",
+          "--out", multi_signer, *signer_args("first"), "--next-signer",
+          *signer_args("second"), unsigned_pair], root)
+    tool([*signer, "verify", multi_signer], root)
     corrupt = root / "not-a-zip.apk"
     corrupt.write_bytes(b"synthetic unreadable APK fixture\n")
     return [
@@ -91,6 +101,10 @@ def build_fixtures(root, aapt, signer, keytool, android_jar):
         ("equal version", installed, installed, (1, "refused", "not_newer")),
         ("unsigned candidate", installed, build("unsigned", 8),
          (1, "refused", "invalid_signature")),
+        ("valid candidate with two signers", installed, multi_signer,
+         (2, "unknown", "unsupported_signers")),
+        ("valid baseline with two signers", multi_signer, newer,
+         (2, "unknown", "unsupported_signers")),
         ("unreadable candidate", installed, corrupt, (2, "unknown", "cannot_inspect")),
         ("extended version code", installed,
          build("extended", 8, "first", major=' android:versionCodeMajor="1"'),
@@ -152,6 +166,7 @@ def exercise(root, build_tools, android_jar):
     for name, apk, expected in (
         ("inspect signed APK", root / "installed.apk", (0, "pass", "apk_inspected")),
         ("inspect unsigned APK", root / "unsigned.apk", (1, "refused", "invalid_signature")),
+        ("inspect valid APK with two signers", root / "multi-signer.apk", (2, "unknown", "unsupported_signers")),
     ):
         result = run([sys.executable, "-B", CHECKER, "--inspect", apk,
                       "--build-tools", build_tools, "--json"], root)
@@ -168,7 +183,7 @@ def exercise(root, build_tools, android_jar):
         print(f"PASS: {name}")
     if fingerprints() != before:
         raise RuntimeError("The checker changed the generated APK files.")
-    print(f"All {len(cases) + 2} CLI cases passed; APK files unchanged.")
+    print(f"All {len(cases) + 3} CLI cases passed; APK files unchanged.")
 
 
 def main():
