@@ -33,6 +33,10 @@ class CheckerTests(unittest.TestCase):
                 check.check_manifest_tree("E: manifest (line=1)\n  " + line)
         check.check_manifest_tree("E: manifest (line=1)\n  A: android:versionCodeMajor=(type 0x10)0x0")
 
+    def test_individual_split_has_specific_diagnostic(self):
+        with self.assertRaises(check.UnsupportedSplit):
+            check.check_manifest_tree('E: manifest (line=1)\n  A: split="config.en"')
+
     def test_signer_shape_and_count(self):
         line = "Signer #1 certificate SHA-256 digest: " + "A" * 64
         self.assertEqual(check.parse_signer(line), "a" * 64)
