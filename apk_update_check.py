@@ -71,6 +71,12 @@ def api_level(value: str) -> int:
     return int(value)
 
 
+def standard_version_code(value: str) -> int:
+    if not re.fullmatch(r"[0-9]{1,10}", value) or not 1 <= int(value) <= 2_147_483_647:
+        raise argparse.ArgumentTypeError("expected an integer version code between 1 and 2147483647")
+    return int(value)
+
+
 def parse_min_sdk(badging: str) -> int | None:
     lines = [line for line in badging.splitlines() if line.startswith("sdkVersion:")]
     if not lines:
@@ -294,6 +300,7 @@ def check_pair(
     expected_application_id: str | None = None,
     expected_signer_sha256: str | None = None,
     device_api: int | None = None,
+    expected_version_code: int | None = None,
 ) -> Result:
     before = after = None
     try:
@@ -321,6 +328,11 @@ def check_pair(
                 return Result("refused", "unexpected_signer",
                               "Both APKs must match the expected signing certificate.", before, after)
             result = compare(before, after)
+            if (result.status == "pass" and expected_version_code is not None
+                    and after.version_code != expected_version_code):
+                return Result("refused", "unexpected_version_code",
+                              f"The candidate has version code {after.version_code}; "
+                              f"the expected version code is {expected_version_code}.", before, after)
             if result.status == "pass" and device_api is not None:
                 if after.min_sdk is None:
                     return Result("unknown", "minimum_sdk_unknown",
@@ -391,6 +403,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="require both verified signers to match a trusted certificate SHA-256 fingerprint")
     p.add_argument("--device-api", type=api_level, metavar="LEVEL",
                    help="require the candidate minimum Android API level to fit this device API")
+    p.add_argument("--expected-version-code", type=standard_version_code, metavar="CODE",
+                   help="require this exact candidate version code in addition to it being newer")
     p.add_argument("--json", action="store_true", help="machine-readable result")
     p.add_argument("--version", action="version", version=VERSION)
     args = p.parse_args(argv)
@@ -405,6 +419,8 @@ def main(argv: list[str] | None = None) -> int:
             p.error("--check-setup does not take --expected-signer-sha256")
         if args.device_api is not None:
             p.error("--check-setup does not take --device-api")
+        if args.expected_version_code is not None:
+            p.error("--check-setup does not take --expected-version-code")
         outcome = check_setup(args.build_tools)
     elif args.inspect is not None:
         if args.installed is not None or args.candidate is not None:
@@ -413,13 +429,16 @@ def main(argv: list[str] | None = None) -> int:
             p.error("--inspect does not take --expected-package or --expected-signer-sha256")
         if args.device_api is not None:
             p.error("--inspect does not take --device-api")
+        if args.expected_version_code is not None:
+            p.error("--inspect does not take --expected-version-code")
         outcome = inspect_single(args.inspect, args.build_tools, args.expected_sha256)
     else:
         if args.installed is None or args.candidate is None:
             p.error("provide both installed and candidate APKs, or use --check-setup")
         outcome = check_pair(args.installed, args.candidate, args.build_tools,
                              args.expected_sha256, args.expected_package,
-                             args.expected_signer_sha256, args.device_api)
+                             args.expected_signer_sha256, args.device_api,
+                             expected_version_code=args.expected_version_code)
     if args.json:
         print(json.dumps(asdict(outcome), sort_keys=True))
     else:

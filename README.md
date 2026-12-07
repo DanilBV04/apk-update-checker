@@ -89,6 +89,10 @@ python apk_update_check.py --inspect installed.apk
 
 Add `--json` for the same metadata in the `candidate` field, with `installed` set to `null`. A successful inspection does not establish that the APK is trusted or that an update will work. Compare two APKs for an update verdict. You can also combine `--inspect installed.apk` with `--expected-sha256 HEX` to check a single download against a trusted checksum without needing an older APK. The inspected copy must still pass signature verification.
 
+### Require the intended build number
+
+In a release script, add `--expected-version-code 42` to check that the candidate is exactly build 42, not just any newer build. This uses Android’s integer `versionCode`, not the displayed version name. If a candidate otherwise passes but has a different build number, the checker refuses it (`unexpected_version_code`). An exact match still has to be newer than the installed build.
+
 ### Check a device’s Android API level
 
 If you know the device’s Android API level, pass the integer with `--device-api`:
@@ -106,7 +110,7 @@ Use the exit code to decide whether to proceed. Use the JSON `reason`, not the h
 | Exit code | `status` | `reason` values |
 | --- | --- | --- |
 | 0 | `pass` | `file_checks_passed` (APK comparison), `setup_ready` (setup only), `apk_inspected` (one APK only) |
-| 1 | `refused` | `package_mismatch`, `unexpected_application_id`, `unexpected_signer`, `signer_mismatch`, `not_newer`, `device_api_too_low`, `invalid_signature`, `checksum_mismatch` |
+| 1 | `refused` | `package_mismatch`, `unexpected_application_id`, `unexpected_signer`, `signer_mismatch`, `not_newer`, `unexpected_version_code`, `device_api_too_low`, `invalid_signature`, `checksum_mismatch` |
 | 2 | `unknown` | `cannot_inspect`, `checksum_unavailable`, `setup_unavailable`, `unsupported_signers`, `unsupported_split`, `minimum_sdk_unknown` |
 
 With `--json`, checks write one object to standard output with the keys `status`, `reason`, `message`, `installed`, and `candidate`. Each inspected APK is represented by an object with `application_id`, `version_code` (an integer), `certificate_sha256` (a lowercase hex string), and `min_sdk` (an integer or `null` if unknown). An APK that wasn’t successfully inspected is represented by `null`, even if the other APK was inspected. Both fields are `null` in setup mode.
