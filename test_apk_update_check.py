@@ -37,6 +37,27 @@ class CheckerTests(unittest.TestCase):
         with self.assertRaises(check.UnsupportedSplit):
             check.check_manifest_tree('E: manifest (line=1)\n  A: split="config.en"')
 
+    def test_min_sdk_metadata_uses_default_and_rejects_preview_names(self):
+        self.assertEqual(check.parse_min_sdk("package: ..."), 1)
+        self.assertEqual(check.parse_min_sdk("sdkVersion:'28'"), 28)
+        self.assertIsNone(check.parse_min_sdk("sdkVersion:'Preview'"))
+        self.assertIsNone(check.parse_min_sdk("sdkVersion:'26'\nsdkVersion:'28'"))
+
+    def test_device_api_check_preserves_nonpassing_comparisons(self):
+        newer = check.Apk("org.example.app", 8, "a" * 64, 28)
+        wrong_signer = check.Apk("org.example.app", 8, "b" * 64, 28)
+        for candidate, api, expected in (
+            (newer, 27, (1, "device_api_too_low")),
+            (newer, 28, (0, "file_checks_passed")),
+            (wrong_signer, 27, (1, "signer_mismatch")),
+            (self.same_signer, 28, (2, "minimum_sdk_unknown")),
+        ):
+            with self.subTest(api=api, expected=expected), patch.object(check, "sdk_commands"), \
+                 patch.object(check, "inspect", side_effect=[self.current, candidate]), \
+                 contextlib.redirect_stdout(io.StringIO()) as output:
+                rc = check.main(["old.apk", "new.apk", "--device-api", str(api), "--json"])
+            self.assertEqual((rc, json.loads(output.getvalue())["reason"]), expected)
+
     def test_signer_shape_and_count(self):
         line = "Signer #1 certificate SHA-256 digest: " + "A" * 64
         self.assertEqual(check.parse_signer(line), "a" * 64)
