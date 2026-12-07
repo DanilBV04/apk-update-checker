@@ -109,8 +109,36 @@ class CheckerTests(unittest.TestCase):
                 self.assertIn(message, result["message"])
                 self.assertNotIn(root.name, result["message"])
 
+    def test_linux_home_sdk_fallback_keeps_explicit_choices_first(self):
+        exe = "aapt.exe" if os.name == "nt" else "aapt"
+
+        def make_tools(root, version, complete=True):
+            directory = root / "build-tools" / version
+            (directory / "lib").mkdir(parents=True)
+            (directory / exe).touch()
+            if complete:
+                (directory / "lib" / "apksigner.jar").touch()
+            return directory.resolve()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            fallback = home / "Android" / "Sdk"
+            expected = make_tools(fallback, "36.0.0")
+            make_tools(fallback, "37.0.0", complete=False)
+            configured = home / "custom-sdk"
+            custom = make_tools(configured, "35.0.0")
+            with patch.object(Path, "home", return_value=home), \
+                 patch.object(check.sys, "platform", "linux"), \
+                 patch.object(check.shutil, "which", return_value="java"), \
+                 patch.dict(os.environ, {}, clear=True):
+                self.assertEqual(check.sdk_commands(None)[0], [str(expected / exe)])
+                os.environ["ANDROID_HOME"] = str(configured)
+                self.assertEqual(check.sdk_commands(None)[0], [str(custom / exe)])
+                self.assertEqual(check.sdk_commands(expected)[0], [str(expected / exe)])
+
     def test_missing_sdk_explains_the_two_path_types(self):
-        with patch.dict(os.environ, {}, clear=True), patch.object(check.sys, "platform", "linux"), \
+        with tempfile.TemporaryDirectory() as tmp, patch.object(Path, "home", return_value=Path(tmp)), \
+             patch.dict(os.environ, {}, clear=True), patch.object(check.sys, "platform", "linux"), \
              contextlib.redirect_stdout(io.StringIO()) as output:
             rc = check.main(["installed.apk", "candidate.apk", "--json"])
         result = json.loads(output.getvalue())
