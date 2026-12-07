@@ -47,6 +47,16 @@ python apk_update_check.py --check-setup
 
 This runs the version commands for `aapt` and `apksigner`. It accepts `--build-tools` and `--json`, but no APK arguments. It exits `0` if both tools run and `2` if they can’t. A pass here confirms only that the tools start, not that any APK was checked.
 
+### Check the download against a trusted checksum
+
+If you have a SHA-256 checksum for the **candidate APK** from a trusted source, add it to the same checks:
+
+```sh
+python apk_update_check.py installed.apk candidate.apk --expected-sha256 "$EXPECTED_SHA256" --json
+```
+
+Set `EXPECTED_SHA256` to the 64-character hex checksum (uppercase or lowercase). This is the checksum of the APK file, not its signing certificate. The checker hashes the candidate into a temporary local copy and checks that copy’s metadata and signature. The copy needs enough disk space for the APK and is deleted afterward. A mismatch returns `1` (`checksum_mismatch`); inability to copy or hash returns `2` (`checksum_unavailable`). A matching checksum is not a substitute for a trusted source or a signature check.
+
 ## What a pass doesn’t mean
 
 This is a file check, not a test install. It can’t guarantee that your device will accept the APK, that the file came from a trustworthy source, or that the app will preserve your data. It’s for standalone, single-signer APKs. Split installs, signer rotation, and extended version codes are outside its scope.
