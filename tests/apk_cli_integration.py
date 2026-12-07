@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -108,7 +109,17 @@ def exercise(root, build_tools, android_jar):
     cases = [(*case, []) for case in baseline]
     _, installed, newer, _ = baseline[0]
     _, _, wrong_signer, _ = baseline[1]
+    certificate = run([*signer, "verify", "--print-certs", installed], root)
+    if certificate.returncode:
+        raise RuntimeError("Could not verify the disposable fixture signer")
+    fingerprint = re.search(r"Signer #1 certificate SHA-256 digest: ([a-fA-F0-9]{64})", certificate.stdout)
+    if fingerprint is None:
+        raise RuntimeError("Could not read the disposable fixture certificate fingerprint")
     cases += [
+        ("trusted signer certificate", installed, newer, (0, "pass", "file_checks_passed"),
+         ["--expected-signer-sha256", fingerprint[1].upper()]),
+        ("matching pair with an untrusted signer", installed, newer, (1, "refused", "unexpected_signer"),
+         ["--expected-signer-sha256", "0" * 64]),
         ("expected app ID", installed, newer, (0, "pass", "file_checks_passed"),
          ["--expected-package", "org.example.apkchecker"]),
         ("both inputs for a different app", installed, newer, (1, "refused", "unexpected_application_id"),
