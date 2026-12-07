@@ -44,6 +44,20 @@ class CheckerTests(unittest.TestCase):
         self.assertIsNone(check.parse_min_sdk("sdkVersion:'Preview'"))
         self.assertIsNone(check.parse_min_sdk("sdkVersion:'26'\nsdkVersion:'28'"))
 
+    def test_expected_version_code_keeps_the_newer_version_requirement(self):
+        for after, version, expected in (
+                (self.same_signer, "8", (0, "file_checks_passed")),
+                (self.same_signer, "9", (1, "unexpected_version_code")),
+                (self.current, "7", (1, "not_newer"))):
+            with self.subTest(version=version), patch.object(check, "sdk_commands"), \
+                 patch.object(check, "inspect", side_effect=[self.current, after]), \
+                 contextlib.redirect_stdout(io.StringIO()) as output:
+                rc = check.main(["old.apk", "new.apk", "--expected-version-code", version, "--json"])
+            self.assertEqual((rc, json.loads(output.getvalue())["reason"]), expected)
+        for value in ("0", "-1", "2147483648", "8.0", "v8"):
+            with self.subTest(value=value), self.assertRaises(ArgumentTypeError):
+                check.standard_version_code(value)
+
     def test_device_api_check_preserves_nonpassing_comparisons(self):
         newer = check.Apk("org.example.app", 8, "a" * 64, 28)
         wrong_signer = check.Apk("org.example.app", 8, "b" * 64, 28)
