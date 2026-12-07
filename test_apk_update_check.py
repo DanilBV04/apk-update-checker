@@ -49,6 +49,19 @@ class CheckerTests(unittest.TestCase):
                 self.assertEqual(check.compare(self.current, apk).reason, reason)
         self.assertEqual(check.compare(self.current, self.same_signer).status, "pass")
 
+    def test_expected_package_rejects_matching_apks_for_another_app(self):
+        for expected, code, reason in (
+            ("org.example.app", 0, "file_checks_passed"),
+            ("org.example.other", 1, "unexpected_application_id"),
+        ):
+            with self.subTest(expected=expected), patch.object(check, "sdk_commands"), \
+                 patch.object(check, "inspect", side_effect=[self.current, self.same_signer]), \
+                 contextlib.redirect_stdout(io.StringIO()) as output:
+                rc = check.main(["installed.apk", "candidate.apk", "--expected-package", expected, "--json"])
+            result = json.loads(output.getvalue())
+            self.assertEqual((rc, result["reason"]), (code, reason))
+            self.assertEqual(result["installed"]["application_id"], "org.example.app")
+
     def test_documented_json_example_and_usage_error(self):
         import sys
 
