@@ -26,11 +26,16 @@ You’ll need Python 3.10 or newer, Java, and Android SDK Build Tools (`aapt` an
 python apk_update_check.py installed.apk candidate.apk
 ```
 
-If Android Build Tools aren’t found, set `ANDROID_HOME` or pass `--build-tools`. On Windows with the usual Android Studio SDK location, for example:
+If the tools aren’t found, open Android Studio’s [SDK Manager](https://developer.android.com/studio/intro/update#sdk-manager), install **Android SDK Build-Tools** in the **SDK Tools** tab, and note the **Android SDK Location**. Build-Tools is separate from Platform-Tools (`adb`); the checker doesn’t need `adb` or an emulator.
+
+Set `ANDROID_HOME` to that SDK location, or pass `--build-tools` the **versioned folder** inside it. If you have the default Windows SDK location, this PowerShell command selects the SDK root for the current terminal and lets the checker find an installed Build-Tools version:
 
 ```powershell
-py -3 apk_update_check.py installed.apk candidate.apk --build-tools "$env:LOCALAPPDATA\Android\Sdk\build-tools\36.0.0"
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+py -3 apk_update_check.py installed.apk candidate.apk
 ```
+
+If you prefer an explicit override, use `--build-tools "C:\path\to\Sdk\build-tools\36.0.0"`, replacing the path and version with the ones actually installed. The folder should contain `aapt.exe` (or `aapt` on Linux/macOS) and `lib/apksigner.jar`. If Java isn’t found, set `JAVA_HOME` or put Java on your `PATH`.
 
 Add `--json` to use the result in a script. Exit code `0` means the file checks passed, `1` means the update was refused, and `2` means the checker couldn’t decide. An equal version is refused by design, even though Android can allow some reinstalls.
 
