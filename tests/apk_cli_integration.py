@@ -149,9 +149,26 @@ def exercise(root, build_tools, android_jar):
         if observed != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {observed}: {report}")
         print(f"PASS: {name}")
+    for name, apk, expected in (
+        ("inspect signed APK", root / "installed.apk", (0, "pass", "apk_inspected")),
+        ("inspect unsigned APK", root / "unsigned.apk", (1, "refused", "invalid_signature")),
+    ):
+        result = run([sys.executable, "-B", CHECKER, "--inspect", apk,
+                      "--build-tools", build_tools, "--json"], root)
+        report = json.loads(result.stdout)
+        observed = result.returncode, report["status"], report["reason"]
+        if observed != expected or report["installed"] is not None:
+            raise RuntimeError(f"{name}: expected {expected}, got {observed}: {report}")
+        candidate = report["candidate"]
+        if result.returncode == 0 and (candidate["version_code"] != 7
+                                       or candidate["certificate_sha256"] != fingerprint[1].lower()):
+            raise RuntimeError(f"{name}: metadata did not match the fixture")
+        if result.returncode != 0 and candidate is not None:
+            raise RuntimeError(f"{name}: failed inspection included metadata")
+        print(f"PASS: {name}")
     if fingerprints() != before:
         raise RuntimeError("The checker changed the generated APK files.")
-    print(f"All {len(cases)} CLI cases passed; APK files unchanged.")
+    print(f"All {len(cases) + 2} CLI cases passed; APK files unchanged.")
 
 
 def main():
