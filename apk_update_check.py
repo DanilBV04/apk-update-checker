@@ -171,36 +171,67 @@ def compare(installed: Apk, candidate: Apk) -> Result:
                   "Same application ID and verified signer; the candidate is newer. No install was attempted.")
 
 
-def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("installed", type=Path, help="APK corresponding to the installed build")
-    p.add_argument("candidate", type=Path, help="newer APK to check")
-    p.add_argument("--build-tools", type=Path, help="directory containing aapt and lib/apksigner.jar")
-    p.add_argument("--json", action="store_true", help="machine-readable result")
-    p.add_argument("--version", action="version", version=VERSION)
-    args = p.parse_args(argv)
+def check_setup(build_tools: Path | None) -> Result:
+    try:
+        aapt, signer = sdk_commands(build_tools)
+    except (InspectionError, OSError) as exc:
+        detail = str(exc) if isinstance(exc, InspectionError) else "Cannot access the Android SDK or Java."
+        return Result("unknown", "setup_unavailable", f"SDK setup: {detail}")
+    for label, command in (("aapt", [*aapt, "version"]),
+                           ("apksigner (Java)", [*signer, "version"])):
+        try:
+            completed = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                       timeout=15, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            return Result("unknown", "setup_unavailable", f"{label} could not run to completion.")
+        if completed.returncode:
+            return Result("unknown", "setup_unavailable", f"{label} could not report its version.")
+    return Result("pass", "setup_ready", "aapt and apksigner can run. No APK was checked.")
+
+
+def check_pair(installed: Path, candidate: Path, build_tools: Path | None) -> Result:
     before = after = None
     try:
         side = "Installed APK"
-        require_apk_extension(args.installed)
+        require_apk_extension(installed)
         side = "Candidate APK"
-        require_apk_extension(args.candidate)
+        require_apk_extension(candidate)
         side = "SDK setup"
-        commands = sdk_commands(args.build_tools)
+        commands = sdk_commands(build_tools)
         side = "Installed APK"
-        before = inspect(args.installed, commands)
+        before = inspect(installed, commands)
         side = "Candidate APK"
-        after = inspect(args.candidate, commands)
-        outcome = compare(before, after)
+        after = inspect(candidate, commands)
+        return compare(before, after)
     except Refused as exc:
-        outcome = Result("refused", "invalid_signature", f"{side}: {exc}", before, after)
+        return Result("refused", "invalid_signature", f"{side}: {exc}", before, after)
     except (InspectionError, OSError) as exc:
         detail = str(exc) if isinstance(exc, InspectionError) else "Cannot access a local input."
-        outcome = Result("unknown", "cannot_inspect", f"{side}: {detail}", before, after)
+        return Result("unknown", "cannot_inspect", f"{side}: {detail}", before, after)
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("installed", nargs="?", type=Path, help="APK corresponding to the installed build")
+    p.add_argument("candidate", nargs="?", type=Path, help="newer APK to check")
+    p.add_argument("--build-tools", type=Path, help="directory containing aapt and lib/apksigner.jar")
+    p.add_argument("--check-setup", action="store_true", help="check the Android tools without APK inputs")
+    p.add_argument("--json", action="store_true", help="machine-readable result")
+    p.add_argument("--version", action="version", version=VERSION)
+    args = p.parse_args(argv)
+    if args.check_setup:
+        if args.installed is not None or args.candidate is not None:
+            p.error("--check-setup does not take APK arguments")
+        outcome = check_setup(args.build_tools)
+    else:
+        if args.installed is None or args.candidate is None:
+            p.error("provide both installed and candidate APKs, or use --check-setup")
+        outcome = check_pair(args.installed, args.candidate, args.build_tools)
     if args.json:
         print(json.dumps(asdict(outcome), sort_keys=True))
     else:
         print(f"{outcome.status.upper()}: {outcome.message}")
+        before, after = outcome.installed, outcome.candidate
         if before and after:
             print(f"{before.application_id} ({before.version_code}) -> "
                   f"{after.application_id} ({after.version_code})")
