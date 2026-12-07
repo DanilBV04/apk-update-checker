@@ -49,6 +49,28 @@ class CheckerTests(unittest.TestCase):
                 self.assertEqual(check.compare(self.current, apk).reason, reason)
         self.assertEqual(check.compare(self.current, self.same_signer).status, "pass")
 
+    def test_inspect_one_apk_is_not_an_update_verdict(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(check, "sdk_commands"), \
+             patch.object(check, "inspect", return_value=self.current) as inspect, \
+             contextlib.redirect_stdout(io.StringIO()) as output:
+            path = Path(tmp) / "single.apk"
+            path.touch()
+            rc = check.main(["--inspect", str(path), "--json"])
+        report = json.loads(output.getvalue())
+        self.assertEqual((rc, report["status"], report["reason"]), (0, "pass", "apk_inspected"))
+        self.assertIsNone(report["installed"])
+        self.assertEqual(report["candidate"]["version_code"], 7)
+        self.assertEqual(report["candidate"]["certificate_sha256"], "a" * 64)
+        inspect.assert_called_once()
+
+    def test_inspect_rejects_combined_modes_before_sdk_resolution(self):
+        for extra in (["installed.apk"], ["--check-setup"], ["--expected-package", "org.example.app"]):
+            with self.subTest(extra=extra), patch.object(check, "sdk_commands") as sdk, \
+                 contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                check.main(["--inspect", "example.apk", *extra])
+            self.assertEqual(error.exception.code, 2)
+            sdk.assert_not_called()
+
     def test_expected_signer_validates_both_reported_certificates(self):
         wrong = check.Apk("org.example.app", 8, "b" * 64)
         for apk, fingerprint, code, reason in (

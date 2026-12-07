@@ -79,13 +79,23 @@ python apk_update_check.py installed.apk candidate.apk --expected-signer-sha256 
 
 Use 64 hexadecimal characters (case-insensitive, without separators). This compares the certificates verified by Android's `apksigner`, not the APK file checksum. A pair that matches itself but not the trusted certificate is refused (`unexpected_signer`). Don't use a fingerprint taken only from the APK you're trying to verify as your trusted value.
 
+### Inspect one APK
+
+To view the package ID, version code, and verified signing certificate of a local APK without selecting an update:
+
+```sh
+python apk_update_check.py --inspect installed.apk
+```
+
+Add `--json` for the same metadata in the `candidate` field, with `installed` set to `null`. A successful inspection does not establish that the APK is trusted or that an update will work. Compare two APKs for an update verdict.
+
 ## Using JSON in scripts
 
-Use the exit code to decide whether to proceed. Use the JSON `reason`, not the human-readable `message`, to explain why. Treat anything other than a successful APK comparison as a stop: a `setup_ready` result only checks the tools.
+Use the exit code to decide whether to proceed. Use the JSON `reason`, not the human-readable `message`, to explain why. Treat anything other than a successful APK comparison as a stop: `setup_ready` checks the tools, and `apk_inspected` checks only one APK.
 
 | Exit code | `status` | `reason` values |
 | --- | --- | --- |
-| 0 | `pass` | `file_checks_passed` (APK comparison), `setup_ready` (setup only) |
+| 0 | `pass` | `file_checks_passed` (APK comparison), `setup_ready` (setup only), `apk_inspected` (one APK only) |
 | 1 | `refused` | `package_mismatch`, `unexpected_application_id`, `unexpected_signer`, `signer_mismatch`, `not_newer`, `invalid_signature`, `checksum_mismatch` |
 | 2 | `unknown` | `cannot_inspect`, `checksum_unavailable`, `setup_unavailable` |
 

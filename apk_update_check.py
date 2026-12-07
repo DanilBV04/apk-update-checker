@@ -270,12 +270,33 @@ def check_pair(
         return Result("unknown", "cannot_inspect", f"{side}: {detail}", before, after)
 
 
+def inspect_single(path: Path, build_tools: Path | None) -> Result:
+    side = "APK"
+    try:
+        require_apk_extension(path)
+        if not path.is_file():
+            raise InspectionError("Provide an existing local .apk file.")
+        side = "SDK setup"
+        commands = sdk_commands(build_tools)
+        side = "APK"
+        apk = inspect(path, commands)
+    except Refused as exc:
+        return Result("refused", "invalid_signature", f"{side}: {exc}")
+    except (InspectionError, OSError) as exc:
+        detail = str(exc) if isinstance(exc, InspectionError) else "Cannot access a local input."
+        return Result("unknown", "cannot_inspect", f"{side}: {detail}")
+    return Result("pass", "apk_inspected", "APK signature verified. No update comparison was made.",
+                  candidate=apk)
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("installed", nargs="?", type=Path, help="APK corresponding to the installed build")
     p.add_argument("candidate", nargs="?", type=Path, help="newer APK to check")
     p.add_argument("--build-tools", type=Path, help="directory containing aapt and lib/apksigner.jar")
-    p.add_argument("--check-setup", action="store_true", help="check the Android tools without APK inputs")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--check-setup", action="store_true", help="check the Android tools without APK inputs")
+    mode.add_argument("--inspect", type=Path, metavar="APK", help="inspect a single APK without comparing an update")
     p.add_argument("--expected-sha256", type=expected_digest, metavar="HEX",
                    help="trusted SHA-256 checksum for the candidate APK (64 hexadecimal characters)")
     p.add_argument("--expected-package", type=expected_package, metavar="APPLICATION_ID",
@@ -295,6 +316,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.expected_signer_sha256 is not None:
             p.error("--check-setup does not take --expected-signer-sha256")
         outcome = check_setup(args.build_tools)
+    elif args.inspect is not None:
+        if args.installed is not None or args.candidate is not None:
+            p.error("--inspect does not take positional APK arguments")
+        if any(x is not None for x in (args.expected_sha256, args.expected_package, args.expected_signer_sha256)):
+            p.error("--inspect does not take --expected-* comparison options")
+        outcome = inspect_single(args.inspect, args.build_tools)
     else:
         if args.installed is None or args.candidate is None:
             p.error("provide both installed and candidate APKs, or use --check-setup")
@@ -305,7 +332,10 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print(f"{outcome.status.upper()}: {outcome.message}")
         before, after = outcome.installed, outcome.candidate
-        if before and after:
+        if outcome.reason == "apk_inspected" and after:
+            print(f"{after.application_id} (version code {after.version_code})")
+            print(f"Signing certificate SHA-256: {after.certificate_sha256}")
+        elif before and after:
             print(f"{before.application_id} ({before.version_code}) -> "
                   f"{after.application_id} ({after.version_code})")
     return {"pass": 0, "refused": 1, "unknown": 2}[outcome.status]
