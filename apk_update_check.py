@@ -117,8 +117,22 @@ def sdk_commands(explicit: Path | None) -> tuple[list[str], list[str]]:
     return [str(path / exe)], [java, "-jar", str(path / "lib" / "apksigner.jar")]
 
 
+def require_apk_extension(path: Path) -> None:
+    extension = path.suffix.lower()
+    if extension == ".aab":
+        raise InspectionError("Android App Bundles (.aab) are not supported. Provide a standalone .apk from the publisher.")
+    if extension in {".apks", ".apkm", ".xapk"}:
+        raise InspectionError(
+            "APK collections (.apks, .apkm, .xapk) are not supported. "
+            "Provide a standalone .apk from the publisher; do not rename the archive or use a split by itself."
+        )
+    if extension != ".apk":
+        raise InspectionError("Provide a local file ending in .apk.")
+
+
 def inspect(path: Path, commands: tuple[list[str], list[str]]) -> Apk:
-    if path.suffix.lower() != ".apk" or not path.is_file():
+    require_apk_extension(path)
+    if not path.is_file():
         raise InspectionError("Provide an existing local .apk file.")
     aapt, signer = commands
     apk = str(path.resolve(strict=True))
@@ -166,8 +180,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--version", action="version", version=VERSION)
     args = p.parse_args(argv)
     before = after = None
-    side = "SDK setup"
     try:
+        side = "Installed APK"
+        require_apk_extension(args.installed)
+        side = "Candidate APK"
+        require_apk_extension(args.candidate)
+        side = "SDK setup"
         commands = sdk_commands(args.build_tools)
         side = "Installed APK"
         before = inspect(args.installed, commands)

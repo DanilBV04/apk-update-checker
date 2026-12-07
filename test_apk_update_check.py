@@ -92,6 +92,25 @@ class CheckerTests(unittest.TestCase):
         self.assertIn("ANDROID_HOME to the SDK root", result["message"])
         self.assertIn("--build-tools with an installed build-tools/<version>", result["message"])
 
+    def test_unsupported_formats_report_the_affected_side_before_sdk_setup(self):
+        for suffix, message in [(".AAB", "Android App Bundles"),
+                                (".apks", "APK collections"),
+                                (".apkm", "APK collections"),
+                                (".xapk", "APK collections"),
+                                (".zip", "ending in .apk")]:
+            for index, side in enumerate(("Installed APK", "Candidate APK")):
+                args = ["installed.APK", "candidate.apk", "--json"]
+                args[index] = "/private/fixture" + suffix
+                with self.subTest(suffix=suffix, side=side), patch.object(check, "sdk_commands") as sdk, \
+                     contextlib.redirect_stdout(io.StringIO()) as output:
+                    rc = check.main(args)
+                sdk.assert_not_called()
+                result = json.loads(output.getvalue())
+                self.assertEqual((rc, result["status"], result["reason"]), (2, "unknown", "cannot_inspect"))
+                self.assertTrue(result["message"].startswith(side + ": "))
+                self.assertIn(message, result["message"])
+                self.assertNotIn("fixture", result["message"])
+
     def test_missing_apk_does_not_run_tools(self):
         with patch.object(check.subprocess, "run") as run, self.assertRaises(check.InspectionError):
             check.inspect(Path("nonexistent.apk"), (["aapt"], ["apksigner"]))
