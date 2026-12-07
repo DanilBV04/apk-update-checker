@@ -1,0 +1,144 @@
+"""Opt-in CLI integration checks using disposable, locally generated APKs."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+CHECKER = Path(__file__).resolve().parents[1] / "apk_update_check.py"
+
+
+def executable(name):
+    return name + (".exe" if os.name == "nt" else "")
+
+
+def jdk_tool(name):
+    home = os.environ.get("JAVA_HOME")
+    if home:
+        path = Path(home) / "bin" / executable(name)
+        if path.is_file():
+            return str(path.resolve())
+    path = shutil.which(name)
+    if path:
+        return path
+    raise RuntimeError(f"JDK tool not found: {name}. Set JAVA_HOME or update PATH.")
+
+
+def run(args, cwd):
+    return subprocess.run(
+        args, cwd=cwd, capture_output=True, encoding="utf-8", errors="replace", timeout=90
+    )
+
+
+def tool(args, cwd):
+    result = run(args, cwd)
+    if result.returncode:
+        raise RuntimeError(f"{Path(args[0]).name} failed ({result.returncode}):\n{result.stderr}")
+
+
+def build_fixtures(root, aapt, signer, keytool, android_jar):
+    # This password protects throwaway fixtures only; neither store is reused.
+    password = "disposable-fixture"
+    for alias in ("first", "second"):
+        tool(
+            [keytool, "-genkeypair", "-noprompt", "-storetype", "PKCS12",
+             "-keystore", f"{alias}.p12", "-storepass", password, "-keypass", password,
+             "-alias", alias, "-dname", f"CN=APK Checker Fixture {alias}",
+             "-keyalg", "RSA", "-keysize", "2048", "-validity", "30"],
+            root,
+        )
+
+    def build(name, version, alias=None, package="org.example.apkchecker", major=""):
+        manifest = root / "AndroidManifest.xml"
+        manifest.write_text(
+            '<manifest xmlns:android="http://schemas.android.com/apk/res/android"'
+            f' package="{package}" android:versionCode="{version}"{major}>\n'
+            '  <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="28"/>\n'
+            '  <application android:hasCode="false"/>\n'
+            '</manifest>\n',
+            encoding="utf-8",
+        )
+        output = root / f"{name}.apk"
+        unsigned = root / f"{name}-unsigned.apk" if alias else output
+        tool([aapt, "package", "-M", manifest, "-I", android_jar, "-F", unsigned], root)
+        if alias:
+            tool(
+                [*signer, "sign", "--ks", f"{alias}.p12", "--ks-key-alias", alias,
+                 "--ks-pass", f"pass:{password}", "--key-pass", f"pass:{password}",
+                 "--out", output, unsigned],
+                root,
+            )
+        return output
+
+    installed = build("installed", 7, "first")
+    newer = build("newer", 8, "first")
+    corrupt = root / "not-a-zip.apk"
+    corrupt.write_bytes(b"synthetic unreadable APK fixture\n")
+    return [
+        ("newer with same signer", installed, newer, (0, "pass", "file_checks_passed")),
+        ("different signer", installed, build("other-signer", 8, "second"),
+         (1, "refused", "signer_mismatch")),
+        ("different app ID", installed, build("other-app", 8, "first", "org.example.other"),
+         (1, "refused", "package_mismatch")),
+        ("downgrade", newer, installed, (1, "refused", "not_newer")),
+        ("equal version", installed, installed, (1, "refused", "not_newer")),
+        ("unsigned candidate", installed, build("unsigned", 8),
+         (1, "refused", "invalid_signature")),
+        ("unreadable candidate", installed, corrupt, (2, "unknown", "cannot_inspect")),
+        ("extended version code", installed,
+         build("extended", 8, "first", major=' android:versionCodeMajor="1"'),
+         (2, "unknown", "cannot_inspect")),
+    ]
+
+
+def exercise(root, build_tools, android_jar):
+    aapt = build_tools / executable("aapt")
+    signer_jar = build_tools / "lib" / "apksigner.jar"
+    for required in (aapt, signer_jar, android_jar):
+        if not required.is_file():
+            raise RuntimeError(f"Required SDK file not found: {required}")
+    signer = [jdk_tool("java"), "-jar", signer_jar]
+    cases = build_fixtures(root, aapt, signer, jdk_tool("keytool"), android_jar)
+
+    def fingerprints():
+        return {p.name: hashlib.sha256(p.read_bytes()).digest() for p in root.glob("*.apk")}
+
+    before = fingerprints()
+    for name, installed, candidate, expected in cases:
+        result = run(
+            [sys.executable, "-B", CHECKER, installed, candidate,
+             "--build-tools", build_tools, "--json"],
+            root,
+        )
+        report = json.loads(result.stdout)
+        observed = (result.returncode, report.get("status"), report.get("reason"))
+        if observed != expected:
+            raise RuntimeError(f"{name}: expected {expected}, got {observed}: {report}")
+        print(f"PASS: {name}")
+    if fingerprints() != before:
+        raise RuntimeError("The checker changed the generated APK files.")
+    print(f"All {len(cases)} CLI cases passed; APK files unchanged.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build-tools", type=Path, required=True, help="SDK build-tools version directory")
+    parser.add_argument("--android-jar", type=Path, required=True, help="android.jar from SDK platform API 28 or later")
+    args = parser.parse_args()
+    try:
+        with tempfile.TemporaryDirectory(prefix="apk checker fixtures ") as work:
+            exercise(Path(work), args.build_tools.resolve(), args.android_jar.resolve())
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
+        print(f"Integration check failed: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
