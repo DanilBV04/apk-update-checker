@@ -109,6 +109,10 @@ def exercise(root, build_tools, android_jar):
     _, installed, newer, _ = baseline[0]
     _, _, wrong_signer, _ = baseline[1]
     cases += [
+        ("expected app ID", installed, newer, (0, "pass", "file_checks_passed"),
+         ["--expected-package", "org.example.apkchecker"]),
+        ("both inputs for a different app", installed, newer, (1, "refused", "unexpected_application_id"),
+         ["--expected-package", "org.example.other"]),
         ("matching checksum", installed, newer, (0, "pass", "file_checks_passed"),
          ["--expected-sha256", hashlib.sha256(newer.read_bytes()).hexdigest().upper()]),
         ("wrong checksum", installed, newer, (1, "refused", "checksum_mismatch"),

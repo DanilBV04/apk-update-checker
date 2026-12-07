@@ -200,6 +200,12 @@ def expected_digest(value: str) -> str:
     return value.lower()
 
 
+def expected_package(value: str) -> str:
+    if not PACKAGE.fullmatch(value):
+        raise argparse.ArgumentTypeError("expected a valid multi-part Android application ID")
+    return value
+
+
 def snapshot_candidate(candidate: Path, snapshot: Path) -> str:
     if not candidate.is_file():
         raise OSError("Expected a regular APK file")
@@ -214,6 +220,7 @@ def snapshot_candidate(candidate: Path, snapshot: Path) -> str:
 def check_pair(
     installed: Path, candidate: Path, build_tools: Path | None,
     expected_sha256: str | None = None,
+    expected_application_id: str | None = None,
 ) -> Result:
     before = after = None
     try:
@@ -241,6 +248,11 @@ def check_pair(
             before = inspect(installed, commands)
             side = "Candidate APK"
             after = inspect(candidate, commands)
+            if (expected_application_id is not None
+                    and (before.application_id != expected_application_id
+                         or after.application_id != expected_application_id)):
+                return Result("refused", "unexpected_application_id",
+                              "Both APKs must match the expected Android application ID.", before, after)
             result = compare(before, after)
             if result.status == "pass" and expected_sha256 is not None:
                 return replace(result, message="Candidate SHA-256 matched. " + result.message)
@@ -260,6 +272,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--check-setup", action="store_true", help="check the Android tools without APK inputs")
     p.add_argument("--expected-sha256", type=expected_digest, metavar="HEX",
                    help="trusted SHA-256 checksum for the candidate APK (64 hexadecimal characters)")
+    p.add_argument("--expected-package", type=expected_package, metavar="APPLICATION_ID",
+                   help="require both APKs to have this Android application ID")
     p.add_argument("--json", action="store_true", help="machine-readable result")
     p.add_argument("--version", action="version", version=VERSION)
     args = p.parse_args(argv)
@@ -268,11 +282,14 @@ def main(argv: list[str] | None = None) -> int:
             p.error("--check-setup does not take APK arguments")
         if args.expected_sha256 is not None:
             p.error("--check-setup does not take --expected-sha256")
+        if args.expected_package is not None:
+            p.error("--check-setup does not take --expected-package")
         outcome = check_setup(args.build_tools)
     else:
         if args.installed is None or args.candidate is None:
             p.error("provide both installed and candidate APKs, or use --check-setup")
-        outcome = check_pair(args.installed, args.candidate, args.build_tools, args.expected_sha256)
+        outcome = check_pair(args.installed, args.candidate, args.build_tools,
+                             args.expected_sha256, args.expected_package)
     if args.json:
         print(json.dumps(asdict(outcome), sort_keys=True))
     else:
