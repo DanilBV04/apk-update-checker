@@ -27,6 +27,10 @@ class Refused(InspectionError):
     """The supplied APK fails signature verification."""
 
 
+class UnsupportedSigners(InspectionError):
+    """Signature verification passed but the APK has multiple signing certificates."""
+
+
 @dataclass(frozen=True)
 class Apk:
     application_id: str
@@ -71,6 +75,8 @@ def check_manifest_tree(output: str) -> None:
 
 def parse_signer(output: str) -> str:
     values = re.findall(r"(?m)^Signer #\d+ certificate SHA-256 digest: ([^\r\n]+)$", output)
+    if len(values) > 1 and all(DIGEST.fullmatch(value.strip()) for value in values):
+        raise UnsupportedSigners("Multiple verified signing certificates; only single-signer APKs are supported.")
     if len(values) != 1 or not DIGEST.fullmatch(values[0].strip()):
         raise InspectionError("Expected exactly one verified signing certificate.")
     return values[0].strip().lower()
@@ -263,6 +269,8 @@ def check_pair(
             if result.status == "pass" and expected_sha256 is not None:
                 return replace(result, message="Candidate SHA-256 matched. " + result.message)
             return result
+    except UnsupportedSigners as exc:
+        return Result("unknown", "unsupported_signers", f"{side}: {exc}", before, after)
     except Refused as exc:
         return Result("refused", "invalid_signature", f"{side}: {exc}", before, after)
     except (InspectionError, OSError) as exc:
@@ -280,6 +288,8 @@ def inspect_single(path: Path, build_tools: Path | None) -> Result:
         commands = sdk_commands(build_tools)
         side = "APK"
         apk = inspect(path, commands)
+    except UnsupportedSigners as exc:
+        return Result("unknown", "unsupported_signers", f"{side}: {exc}")
     except Refused as exc:
         return Result("refused", "invalid_signature", f"{side}: {exc}")
     except (InspectionError, OSError) as exc:

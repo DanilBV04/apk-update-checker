@@ -36,6 +36,9 @@ class CheckerTests(unittest.TestCase):
     def test_signer_shape_and_count(self):
         line = "Signer #1 certificate SHA-256 digest: " + "A" * 64
         self.assertEqual(check.parse_signer(line), "a" * 64)
+        second = "Signer #2 certificate SHA-256 digest: " + "B" * 64
+        with self.assertRaises(check.UnsupportedSigners):
+            check.parse_signer(line + "\n" + second)
         for bad in ("", line + "\n" + line.replace("#1", "#2"), line[:-1] + "Z"):
             with self.subTest(bad=bad), self.assertRaises(check.InspectionError):
                 check.parse_signer(bad)

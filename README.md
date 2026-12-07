@@ -97,7 +97,7 @@ Use the exit code to decide whether to proceed. Use the JSON `reason`, not the h
 | --- | --- | --- |
 | 0 | `pass` | `file_checks_passed` (APK comparison), `setup_ready` (setup only), `apk_inspected` (one APK only) |
 | 1 | `refused` | `package_mismatch`, `unexpected_application_id`, `unexpected_signer`, `signer_mismatch`, `not_newer`, `invalid_signature`, `checksum_mismatch` |
-| 2 | `unknown` | `cannot_inspect`, `checksum_unavailable`, `setup_unavailable` |
+| 2 | `unknown` | `cannot_inspect`, `checksum_unavailable`, `setup_unavailable`, `unsupported_signers` |
 
 With `--json`, checks write one object to standard output with the keys `status`, `reason`, `message`, `installed`, and `candidate`. Each inspected APK is represented by an object with `application_id`, `version_code` (an integer), and `certificate_sha256` (a lowercase hex string). An APK that wasn’t successfully inspected is represented by `null`, even if the other APK was inspected. Both fields are `null` in setup mode.
 
@@ -117,7 +117,7 @@ Argument errors are different: they exit `2` with usage text on standard error a
 
 ## What a pass doesn’t mean
 
-This is a file check, not a test install. It can’t guarantee that your device will accept the APK, that the file came from a trustworthy source, or that the app will preserve your data. It’s for standalone, single-signer APKs. Split installs, signer rotation, and extended version codes are outside its scope.
+This is a file check, not a test install. It can’t guarantee that your device will accept the APK, that the file came from a trustworthy source, or that the app will preserve your data. It’s for standalone, single-signer APKs. Split installs, signer rotation, and extended version codes are outside its scope. A verified APK with multiple signers is reported as unsupported (`unsupported_signers`, exit 2), not as an invalid signature.
 
 Provide one standalone `.apk` per version. If your download is an Android App Bundle (`.aab`) or an APK archive (`.apks`, `.apkm`, `.xapk`), ask the publisher for a standalone APK. Renaming the file or choosing one split from the archive won’t make it a standalone APK.
 
