@@ -48,6 +48,16 @@ python -m unittest -v
 
 v0.1.0 was checked on Windows and Linux with disposable APKs, including wrong signatures, different app IDs, downgrades, and unreadable files.
 
+### Run the real-APK integration checks
+
+The unit tests need no Android tooling. To also exercise the CLI with `aapt` and `apksigner`, install a JDK (including `keytool`), Android SDK Build Tools, and an Android SDK platform (API 28 or later). Point the runner at your installed tools, for example:
+
+```sh
+python tests/apk_cli_integration.py --build-tools /path/to/sdk/build-tools/36.0.0 --android-jar /path/to/sdk/platforms/android-36/android.jar
+```
+
+The runner generates throwaway APKs and signing keys in a temporary directory, checks the CLI's exit codes and JSON results, then removes the fixtures. It needs no phone, personal APKs, or network access once the tools are installed. This still does not test an install or data preservation.
+
 ## Licence
 
 [MIT](LICENSE).
