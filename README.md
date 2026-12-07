@@ -111,7 +111,7 @@ Use the exit code to decide whether to proceed. Use the JSON `reason`, not the h
 | --- | --- | --- |
 | 0 | `pass` | `file_checks_passed` (APK comparison), `setup_ready` (setup only), `apk_inspected` (one APK only) |
 | 1 | `refused` | `package_mismatch`, `unexpected_application_id`, `unexpected_signer`, `signer_mismatch`, `not_newer`, `unexpected_version_code`, `device_api_too_low`, `invalid_signature`, `checksum_mismatch` |
-| 2 | `unknown` | `cannot_inspect`, `checksum_unavailable`, `setup_unavailable`, `unsupported_signers`, `unsupported_split`, `minimum_sdk_unknown` |
+| 2 | `unknown` | `cannot_inspect`, `checksum_unavailable`, `setup_unavailable`, `unsupported_signers`, `unsupported_split`, `minimum_sdk_unknown`, `tool_timeout` |
 
 With `--json`, checks write one object to standard output with the keys `status`, `reason`, `message`, `installed`, and `candidate`. Each inspected APK is represented by an object with `application_id`, `version_code` (an integer), `certificate_sha256` (a lowercase hex string), and `min_sdk` (an integer or `null` if unknown). An APK that wasn’t successfully inspected is represented by `null`, even if the other APK was inspected. Both fields are `null` in setup mode.
 
@@ -126,6 +126,8 @@ For example, when the candidate doesn’t match the supplied checksum, the check
   "status": "refused"
 }
 ```
+
+For APK checks, each Android tool invocation is limited to 60 seconds. A timeout returns `tool_timeout` (exit `2`): retry from a local drive, but don’t treat an incomplete check as a pass.
 
 Argument errors are different: they exit `2` with usage text on standard error and no JSON on standard output, even with `--json`. A script should handle missing or malformed JSON as a failure to check, not as permission to install.
 

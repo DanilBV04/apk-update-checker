@@ -27,6 +27,10 @@ class Refused(InspectionError):
     """The supplied APK fails signature verification."""
 
 
+class ToolTimeout(InspectionError):
+    """An Android tool did not return within the fixed inspection timeout."""
+
+
 class UnsupportedSplit(InspectionError):
     """The package is a split or requires other APK files."""
 
@@ -186,8 +190,10 @@ def inspect(path: Path, commands: tuple[list[str], list[str]]) -> Apk:
         try:
             p = subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
                                errors="replace", timeout=60, check=False)
-        except (OSError, subprocess.TimeoutExpired):
-            raise InspectionError(f"{label} could not run to completion.") from None
+        except subprocess.TimeoutExpired:
+            raise ToolTimeout(f"{label} timed out after 60 seconds.") from None
+        except OSError:
+            raise InspectionError(f"{label} could not start.") from None
         if p.returncode:
             # apksigner can also fail to start (for example, a bad Java version).
             # Only classify an explicit verifier rejection as an invalid signature.
@@ -346,6 +352,8 @@ def check_pair(
             return result
     except (ChecksumMismatch, ChecksumUnavailable) as exc:
         return checksum_failure(exc, "candidate APK")
+    except ToolTimeout as exc:
+        return Result("unknown", "tool_timeout", f"{side}: {exc}", before, after)
     except UnsupportedSplit as exc:
         return Result("unknown", "unsupported_split", f"{side}: {exc}", before, after)
     except UnsupportedSigners as exc:
@@ -372,6 +380,8 @@ def inspect_single(path: Path, build_tools: Path | None, expected_sha256: str | 
             apk = inspect(path, commands)
     except (ChecksumMismatch, ChecksumUnavailable) as exc:
         return checksum_failure(exc, "APK")
+    except ToolTimeout as exc:
+        return Result("unknown", "tool_timeout", f"{side}: {exc}")
     except UnsupportedSplit as exc:
         return Result("unknown", "unsupported_split", f"{side}: {exc}")
     except UnsupportedSigners as exc:
