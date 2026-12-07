@@ -92,6 +92,32 @@ class CheckerTests(unittest.TestCase):
                 self.assertEqual(check.compare(self.current, apk).reason, reason)
         self.assertEqual(check.compare(self.current, self.same_signer).status, "pass")
 
+    def test_tool_timeout_is_distinct_and_does_not_leak_paths_or_output(self):
+        sensitive = "private-example"
+        clean = subprocess.CompletedProcess([], 0, stdout="E: manifest (line=1)\n", stderr="")
+        timed_out = subprocess.TimeoutExpired(sensitive, 60, output="secret output")
+        could_not_start = OSError(sensitive)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "fixture.apk"
+            path.touch()
+            for args, side, failure, reason, message in (
+                (["--inspect", str(path)], "APK", timed_out, "tool_timeout", "timed out after 60 seconds"),
+                ([str(path), str(path)], "Installed APK", timed_out, "tool_timeout", "timed out after 60 seconds"),
+                (["--inspect", str(path)], "APK", could_not_start, "cannot_inspect", "could not start"),
+            ):
+                with self.subTest(args=args, reason=reason), \
+                     patch.object(check, "sdk_commands", return_value=(["aapt"], ["signer"])), \
+                     patch.object(check.subprocess, "run", side_effect=[clean, failure]) as run, \
+                     contextlib.redirect_stdout(io.StringIO()) as output:
+                    rc = check.main([*args, "--json"])
+                report = json.loads(output.getvalue())
+                self.assertEqual((rc, report["reason"]), (2, reason))
+                self.assertTrue(report["message"].startswith(side + ": APK metadata reader"))
+                self.assertIn(message, report["message"])
+                self.assertNotIn(sensitive, output.getvalue())
+                self.assertNotIn("secret output", output.getvalue())
+                self.assertEqual(run.call_args.kwargs["timeout"], 60)
+
     def test_inspect_checksum_checks_the_snapshot_and_deletes_it(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(check, "sdk_commands"), \
              patch.object(check, "inspect", return_value=self.current) as inspect, \
