@@ -1,0 +1,179 @@
+"""Compare two local Android APK files without installing either one."""
+
+import argparse
+from dataclasses import asdict, dataclass
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+VERSION = "0.1.0"
+PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+")
+DIGEST = re.compile(r"[0-9a-fA-F]{64}")
+SDK_VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+
+
+class InspectionError(Exception):
+    """The necessary evidence could not be read or is unsupported."""
+
+
+class Refused(InspectionError):
+    """The supplied APK fails signature verification."""
+
+
+@dataclass(frozen=True)
+class Apk:
+    application_id: str
+    version_code: int
+    certificate_sha256: str
+
+
+@dataclass(frozen=True)
+class Result:
+    status: str
+    reason: str
+    message: str
+    installed: Apk | None = None
+    candidate: Apk | None = None
+
+
+def parse_badging(output: str) -> tuple[str, int]:
+    lines = [line for line in output.splitlines() if line.startswith("package: ")]
+    if len(lines) != 1:
+        raise InspectionError("Expected one APK package declaration.")
+    match = re.match(r"package: name='([^']+)' versionCode='(\d{1,10})'(?:\s|$)", lines[0])
+    if not match or not PACKAGE.fullmatch(match[1]):
+        raise InspectionError("Could not read a valid application ID and version code.")
+    code = int(match[2])
+    if not 1 <= code <= 2_147_483_647:
+        raise InspectionError("Only positive standard version codes are supported.")
+    return match[1], code
+
+
+def check_manifest_tree(output: str) -> None:
+    if len(re.findall(r"(?m)^\s*E: manifest(?:\s|\(|$)", output)) != 1:
+        raise InspectionError("Could not inspect the compiled APK manifest.")
+    # Reject feature/configuration splits, base packages that require splits, and
+    # versionCodeMajor, which aapt badging can omit from the short version code.
+    if re.search(r"(?m)^\s*(?:A: (?:split|configForSplit)(?:\(|=)|E: uses-split(?:\s|\(|$))", output):
+        raise InspectionError("Split APKs are not supported; provide one standalone APK per version.")
+    for line in output.splitlines():
+        if re.search(r"^\s*A: android:(?:isSplitRequired|isFeatureSplit|versionCodeMajor)(?:\(|=)", line):
+            if not re.search(r"=\(type 0x(?:10|12)\)0x0(?:\s|$)", line):
+                raise InspectionError("Split-dependent APKs and extended version codes are not supported.")
+
+
+def parse_signer(output: str) -> str:
+    values = re.findall(r"(?m)^Signer #\d+ certificate SHA-256 digest: ([^\r\n]+)$", output)
+    if len(values) != 1 or not DIGEST.fullmatch(values[0].strip()):
+        raise InspectionError("Expected exactly one verified signing certificate.")
+    return values[0].strip().lower()
+
+
+def sdk_commands(explicit: Path | None) -> tuple[list[str], list[str]]:
+    exe = "aapt.exe" if os.name == "nt" else "aapt"
+    if explicit is not None:
+        choices = [explicit.resolve()]
+    else:
+        roots = [Path(os.environ[key]) for key in ("ANDROID_HOME", "ANDROID_SDK_ROOT") if os.environ.get(key)]
+        if os.name == "nt" and os.environ.get("LOCALAPPDATA"):
+            roots.append(Path(os.environ["LOCALAPPDATA"]) / "Android" / "Sdk")
+        if sys.platform == "darwin":
+            roots.append(Path.home() / "Library" / "Android" / "sdk")
+        choices = []
+        for root in roots:
+            directory = root / "build-tools"
+            if directory.is_dir():
+                stable = [(tuple(map(int, m.groups())), d.resolve()) for d in directory.iterdir()
+                          if (m := SDK_VERSION.fullmatch(d.name))]
+                choices.extend(path for _, path in sorted(stable, reverse=True))
+    path = next((d for d in choices if (d / exe).is_file() and (d / "lib" / "apksigner.jar").is_file()), None)
+    if path is None:
+        raise InspectionError("Install Android SDK Build Tools and set ANDROID_HOME or pass --build-tools.")
+    java = shutil.which("java")
+    if os.environ.get("JAVA_HOME"):
+        home_java = Path(os.environ["JAVA_HOME"]) / "bin" / ("java.exe" if os.name == "nt" else "java")
+        if home_java.is_file():
+            java = str(home_java.resolve())
+    if not java:
+        raise InspectionError("Java is required; set JAVA_HOME or add java to PATH.")
+    return [str(path / exe)], [java, "-jar", str(path / "lib" / "apksigner.jar")]
+
+
+def inspect(path: Path, commands: tuple[list[str], list[str]]) -> Apk:
+    if path.suffix.lower() != ".apk" or not path.is_file():
+        raise InspectionError("Provide an existing local .apk file.")
+    aapt, signer = commands
+    apk = str(path.resolve(strict=True))
+
+    def run(args: list[str], label: str, signature: bool = False) -> str:
+        try:
+            p = subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=60, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            raise InspectionError(f"{label} could not run to completion.") from None
+        if p.returncode:
+            # apksigner can also fail to start (for example, a bad Java version).
+            # Only classify an explicit verifier rejection as an invalid signature.
+            if signature and re.search(r"(?m)^DOES NOT VERIFY\s*$", p.stdout + "\n" + p.stderr):
+                raise Refused("Android's signature verifier rejected this APK.")
+            raise InspectionError(f"{label} could not verify the input.")
+        return p.stdout
+
+    application_id, version = parse_badging(run([*aapt, "dump", "badging", apk], "APK metadata reader"))
+    check_manifest_tree(run([*aapt, "dump", "xmltree", apk, "AndroidManifest.xml"], "Manifest reader"))
+    certificate = parse_signer(run([*signer, "verify", "--print-certs", apk], "APK signature verifier", True))
+    return Apk(application_id, version, certificate)
+
+
+def compare(installed: Apk, candidate: Apk) -> Result:
+    def result(status: str, reason: str, message: str) -> Result:
+        return Result(status, reason, message, installed, candidate)
+
+    if installed.application_id != candidate.application_id:
+        return result("refused", "package_mismatch", "The APKs have different application IDs.")
+    if installed.certificate_sha256 != candidate.certificate_sha256:
+        return result("refused", "signer_mismatch", "The signing certificates differ. Do not uninstall to force an update.")
+    if candidate.version_code <= installed.version_code:
+        return result("refused", "not_newer", "The candidate must have a higher version code.")
+    return result("pass", "file_checks_passed",
+                  "Same application ID and verified signer; the candidate is newer. No install was attempted.")
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("installed", type=Path, help="APK corresponding to the installed build")
+    p.add_argument("candidate", type=Path, help="newer APK to check")
+    p.add_argument("--build-tools", type=Path, help="directory containing aapt and lib/apksigner.jar")
+    p.add_argument("--json", action="store_true", help="machine-readable result")
+    p.add_argument("--version", action="version", version=VERSION)
+    args = p.parse_args(argv)
+    before = after = None
+    side = "SDK setup"
+    try:
+        commands = sdk_commands(args.build_tools)
+        side = "Installed APK"
+        before = inspect(args.installed, commands)
+        side = "Candidate APK"
+        after = inspect(args.candidate, commands)
+        outcome = compare(before, after)
+    except Refused as exc:
+        outcome = Result("refused", "invalid_signature", f"{side}: {exc}", before, after)
+    except (InspectionError, OSError) as exc:
+        detail = str(exc) if isinstance(exc, InspectionError) else "Cannot access a local input."
+        outcome = Result("unknown", "cannot_inspect", f"{side}: {detail}", before, after)
+    if args.json:
+        print(json.dumps(asdict(outcome), sort_keys=True))
+    else:
+        print(f"{outcome.status.upper()}: {outcome.message}")
+        if before and after:
+            print(f"{before.application_id} ({before.version_code}) -> "
+                  f"{after.application_id} ({after.version_code})")
+    return {"pass": 0, "refused": 1, "unknown": 2}[outcome.status]
+
+
+if __name__ == "__main__":
+    sys.exit(main())

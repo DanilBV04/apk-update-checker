@@ -1,0 +1,69 @@
+import contextlib
+import io
+import json
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+import apk_update_check as check
+
+
+class CheckerTests(unittest.TestCase):
+    current = check.Apk("org.example.app", 7, "a" * 64)
+    same_signer = check.Apk("org.example.app", 8, "a" * 64)
+
+    def test_package_and_version(self):
+        self.assertEqual(check.parse_badging("package: name='org.example.app' versionCode='7' versionName='1'"),
+                         ("org.example.app", 7))
+
+    def test_malformed_metadata(self):
+        for value in ("", "package: name='bad' versionCode='7'", "package: name='org.example.app' versionCode='0'"):
+            with self.subTest(value=value), self.assertRaises(check.InspectionError):
+                check.parse_badging(value)
+
+    def test_split_and_extended_version_refused(self):
+        for line in ('A: split="feature"', "E: uses-split (line=2)",
+                     "A: android:isSplitRequired(0x01010591)=(type 0x12)0xffffffff",
+                     "A: android:versionCodeMajor(0x01010576)=(type 0x10)0x1"):
+            with self.subTest(line=line), self.assertRaises(check.InspectionError):
+                check.check_manifest_tree("E: manifest (line=1)\n  " + line)
+        check.check_manifest_tree("E: manifest (line=1)\n  A: android:versionCodeMajor=(type 0x10)0x0")
+
+    def test_signer_shape_and_count(self):
+        line = "Signer #1 certificate SHA-256 digest: " + "A" * 64
+        self.assertEqual(check.parse_signer(line), "a" * 64)
+        for bad in ("", line + "\n" + line.replace("#1", "#2"), line[:-1] + "Z"):
+            with self.subTest(bad=bad), self.assertRaises(check.InspectionError):
+                check.parse_signer(bad)
+
+    def test_compare_refuses_wrong_package_signer_and_downgrade(self):
+        for apk, reason in [(check.Apk("org.example.other", 8, "a" * 64), "package_mismatch"),
+                            (check.Apk("org.example.app", 8, "b" * 64), "signer_mismatch"),
+                            (check.Apk("org.example.app", 6, "a" * 64), "not_newer"),
+                            (self.current, "not_newer")]:
+            with self.subTest(reason=reason):
+                self.assertEqual(check.compare(self.current, apk).reason, reason)
+        self.assertEqual(check.compare(self.current, self.same_signer).status, "pass")
+
+    def test_json_and_exit_codes(self):
+        variants = [(self.same_signer, 0, "pass"),
+                    (self.current, 1, "refused"),
+                    (check.Refused("bad signature"), 1, "refused"),
+                    (check.InspectionError("file unreadable"), 2, "unknown")]
+        for after, code, status in variants:
+            with self.subTest(status=status), patch.object(check, "sdk_commands"), \
+                 patch.object(check, "inspect", side_effect=[self.current, after]), \
+                 contextlib.redirect_stdout(io.StringIO()) as output:
+                rc = check.main(["/private/x.apk", "/private/y.apk", "--json"])
+            self.assertEqual(rc, code)
+            self.assertEqual(json.loads(output.getvalue())["status"], status)
+            self.assertNotIn("/private/", output.getvalue())
+
+    def test_missing_apk_does_not_run_tools(self):
+        with patch.object(check.subprocess, "run") as run, self.assertRaises(check.InspectionError):
+            check.inspect(Path("nonexistent.apk"), (["aapt"], ["apksigner"]))
+        run.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
