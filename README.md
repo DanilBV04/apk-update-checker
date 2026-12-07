@@ -35,6 +35,8 @@ $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 py -3 apk_update_check.py installed.apk candidate.apk
 ```
 
+On Linux, the checker also looks in `~/Android/Sdk` when it doesn't find complete Build Tools in your configured SDK locations. If your SDK is elsewhere, set `ANDROID_HOME` to its location shown in Android Studio.
+
 If you prefer an explicit override, use `--build-tools "C:\path\to\Sdk\build-tools\36.0.0"`, replacing the path and version with the ones actually installed. The folder should contain `aapt.exe` (or `aapt` on Linux/macOS) and `lib/apksigner.jar`. If Java isn’t found, set `JAVA_HOME` or put Java on your `PATH`.
 
 Add `--json` to use the result in a script. Exit code `0` means the file checks passed, `1` means the update was refused, and `2` means the checker couldn’t decide. An equal version is refused by design, even though Android can allow some reinstalls.

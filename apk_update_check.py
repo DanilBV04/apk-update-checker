@@ -94,6 +94,8 @@ def sdk_commands(explicit: Path | None) -> tuple[list[str], list[str]]:
         roots = [Path(os.environ[key]) for key in ("ANDROID_HOME", "ANDROID_SDK_ROOT") if os.environ.get(key)]
         if os.name == "nt" and os.environ.get("LOCALAPPDATA"):
             roots.append(Path(os.environ["LOCALAPPDATA"]) / "Android" / "Sdk")
+        if sys.platform.startswith("linux"):
+            roots.append(Path.home() / "Android" / "Sdk")
         if sys.platform == "darwin":
             roots.append(Path.home() / "Library" / "Android" / "sdk")
         choices = []
