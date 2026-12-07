@@ -101,7 +101,17 @@ If you know the device’s Android API level, pass the integer with `--device-ap
 python apk_update_check.py installed.apk candidate.apk --device-api 34
 ```
 
-This checks the candidate’s [declared minimum Android API](https://developer.android.com/guide/topics/manifest/uses-sdk-element), not its target API. It refuses an otherwise matching update when the minimum is above the supplied level (`device_api_too_low`). If the minimum can’t be interpreted as a number, it returns `minimum_sdk_unknown`. This is not a general device compatibility check; it does not check ABI, required hardware, or perform an install.
+This checks the candidate’s [declared minimum Android API](https://developer.android.com/guide/topics/manifest/uses-sdk-element), not its target API. It refuses an otherwise matching update when the minimum is above the supplied level (`device_api_too_low`). If the minimum can’t be interpreted as a number, it returns `minimum_sdk_unknown`. This is not a general device compatibility check; it does not check required hardware or perform an install.
+
+### Check packaged native libraries against device ABIs
+
+If you know the architectures the device supports, supply their Android ABI names. Repeat the option to include alternatives the same device can run:
+
+```sh
+python apk_update_check.py installed.apk candidate.apk --device-abi arm64-v8a --device-abi armeabi-v7a
+```
+
+This checks the [standard APK native library locations](https://developer.android.com/ndk/guides/abis#native-code-in-app-packages) only. If the candidate has libraries there but none match a supplied ABI, the checker refuses it (`device_abi_mismatch`). An APK without standard packaged libraries isn’t refused by this check. This does not validate library contents, nonstandard loaders, or general device compatibility.
 
 ## Using JSON in scripts
 
@@ -110,10 +120,10 @@ Use the exit code to decide whether to proceed. Use the JSON `reason`, not the h
 | Exit code | `status` | `reason` values |
 | --- | --- | --- |
 | 0 | `pass` | `file_checks_passed` (APK comparison), `setup_ready` (setup only), `apk_inspected` (one APK only) |
-| 1 | `refused` | `package_mismatch`, `unexpected_application_id`, `unexpected_signer`, `signer_mismatch`, `not_newer`, `unexpected_version_code`, `device_api_too_low`, `invalid_signature`, `checksum_mismatch` |
-| 2 | `unknown` | `cannot_inspect`, `checksum_unavailable`, `setup_unavailable`, `unsupported_signers`, `unsupported_split`, `minimum_sdk_unknown`, `tool_timeout` |
+| 1 | `refused` | `package_mismatch`, `unexpected_application_id`, `unexpected_signer`, `signer_mismatch`, `not_newer`, `unexpected_version_code`, `device_api_too_low`, `device_abi_mismatch`, `invalid_signature`, `checksum_mismatch` |
+| 2 | `unknown` | `cannot_inspect`, `checksum_unavailable`, `setup_unavailable`, `unsupported_signers`, `unsupported_split`, `minimum_sdk_unknown`, `native_abi_unknown`, `tool_timeout` |
 
-With `--json`, checks write one object to standard output with the keys `status`, `reason`, `message`, `installed`, and `candidate`. Each inspected APK is represented by an object with `application_id`, `version_code` (an integer), `certificate_sha256` (a lowercase hex string), and `min_sdk` (an integer or `null` if unknown). An APK that wasn’t successfully inspected is represented by `null`, even if the other APK was inspected. Both fields are `null` in setup mode.
+With `--json`, checks write one object to standard output with the keys `status`, `reason`, `message`, `installed`, and `candidate`. Each inspected APK is represented by an object with `application_id`, `version_code` (an integer), `certificate_sha256` (a lowercase hex string), `min_sdk` (an integer or `null` if unknown), and `native_abis` (a sorted list of the standard packaged ABI names). An APK that wasn’t successfully inspected is represented by `null`, even if the other APK was inspected. Both fields are `null` in setup mode.
 
 For example, when the candidate doesn’t match the supplied checksum, the checker exits `1` before inspecting either APK and prints:
 

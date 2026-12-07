@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from zipfile import ZipFile
 
 
 CHECKER = Path(__file__).resolve().parents[1] / "apk_update_check.py"
@@ -55,7 +56,7 @@ def build_fixtures(root, aapt, signer, keytool, android_jar):
             root,
         )
 
-    def build(name, version, alias=None, package="org.example.apkchecker", major="", split="", min_sdk=24):
+    def build(name, version, alias=None, package="org.example.apkchecker", major="", split="", min_sdk=24, native_abi=None):
         manifest = root / "AndroidManifest.xml"
         manifest.write_text(
             '<manifest xmlns:android="http://schemas.android.com/apk/res/android"'
@@ -68,6 +69,10 @@ def build_fixtures(root, aapt, signer, keytool, android_jar):
         output = root / f"{name}.apk"
         unsigned = root / f"{name}-unsigned.apk" if alias else output
         tool([aapt, "package", "-M", manifest, "-I", android_jar, "-F", unsigned], root)
+        if native_abi:
+            # Layout placeholder only: no native code is executed by this test.
+            with ZipFile(unsigned, "a") as archive:
+                archive.writestr(f"lib/{native_abi}/libfixture.so", b"native-layout-fixture")
         if alias:
             tool(
                 [*signer, "sign", "--ks", f"{alias}.p12", "--ks-key-alias", alias,
@@ -91,6 +96,7 @@ def build_fixtures(root, aapt, signer, keytool, android_jar):
     tool([*signer, "verify", multi_signer], root)
     split = build("split", 8, "first", split=' split="config.en"')
     tool([*signer, "verify", split], root)
+    build("native-candidate", 8, "first", native_abi="arm64-v8a")
     corrupt = root / "not-a-zip.apk"
     corrupt.write_bytes(b"synthetic unreadable APK fixture\n")
     return [
@@ -134,6 +140,12 @@ def exercise(root, build_tools, android_jar):
         raise RuntimeError("Could not read the disposable fixture certificate fingerprint")
     grouped_fingerprint = ":".join(fingerprint[1][i:i + 2] for i in range(0, 64, 2)).upper()
     cases += [
+        ("matching native device ABI", installed, root / "native-candidate.apk", (0, "pass", "file_checks_passed"),
+         ["--device-abi", "armeabi-v7a", "--device-abi", "arm64-v8a"]),
+        ("no matching native device ABI", installed, root / "native-candidate.apk", (1, "refused", "device_abi_mismatch"),
+         ["--device-abi", "x86_64"]),
+        ("no standard packaged native libraries", installed, newer, (0, "pass", "file_checks_passed"),
+         ["--device-abi", "x86_64"]),
         ("candidate at exact expected version", installed, newer, (0, "pass", "file_checks_passed"),
          ["--expected-version-code", "8"]),
         ("newer candidate at wrong release version", installed, newer, (1, "refused", "unexpected_version_code"),
