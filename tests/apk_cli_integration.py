@@ -132,7 +132,10 @@ def exercise(root, build_tools, android_jar):
     fingerprint = re.search(r"Signer #1 certificate SHA-256 digest: ([a-fA-F0-9]{64})", certificate.stdout)
     if fingerprint is None:
         raise RuntimeError("Could not read the disposable fixture certificate fingerprint")
+    grouped_fingerprint = ":".join(fingerprint[1][i:i + 2] for i in range(0, 64, 2)).upper()
     cases += [
+        ("trusted signer using colon-separated fingerprint", installed, newer, (0, "pass", "file_checks_passed"),
+         ["--expected-signer-sha256", grouped_fingerprint]),
         ("device API below new minimum", installed, newer, (1, "refused", "device_api_too_low"),
          ["--device-api", "27"]),
         ("device API matches new minimum", installed, newer, (0, "pass", "file_checks_passed"),

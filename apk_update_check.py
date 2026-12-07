@@ -235,6 +235,14 @@ def expected_digest(value: str) -> str:
     return value.lower()
 
 
+def expected_signer_fingerprint(value: str) -> str:
+    if re.fullmatch(r"(?:[0-9a-fA-F]{2}:){31}[0-9a-fA-F]{2}", value):
+        value = value.replace(":", "")
+    if not DIGEST.fullmatch(value):
+        raise argparse.ArgumentTypeError("expected a SHA-256 fingerprint: 64 hex digits or 32 colon-separated bytes")
+    return value.lower()
+
+
 def expected_package(value: str) -> str:
     if not PACKAGE.fullmatch(value):
         raise argparse.ArgumentTypeError("expected a valid multi-part Android application ID")
@@ -353,7 +361,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="trusted SHA-256 checksum for the candidate APK (64 hexadecimal characters)")
     p.add_argument("--expected-package", type=expected_package, metavar="APPLICATION_ID",
                    help="require both APKs to have this Android application ID")
-    p.add_argument("--expected-signer-sha256", type=expected_digest, metavar="HEX",
+    p.add_argument("--expected-signer-sha256", type=expected_signer_fingerprint, metavar="FINGERPRINT",
                    help="require both verified signers to match a trusted certificate SHA-256 fingerprint")
     p.add_argument("--device-api", type=api_level, metavar="LEVEL",
                    help="require the candidate minimum Android API level to fit this device API")

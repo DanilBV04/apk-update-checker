@@ -4,6 +4,7 @@ import io
 import json
 import os
 import subprocess
+from argparse import ArgumentTypeError
 from pathlib import Path
 import tempfile
 import unittest
@@ -98,6 +99,17 @@ class CheckerTests(unittest.TestCase):
                 check.main(["--inspect", "example.apk", *extra])
             self.assertEqual(error.exception.code, 2)
             sdk.assert_not_called()
+
+    def test_colon_fingerprint_is_only_accepted_for_signer_pinning(self):
+        standard = ":".join(["AB"] * 32)
+        self.assertEqual(check.expected_signer_fingerprint(standard), "ab" * 32)
+        self.assertEqual(check.expected_signer_fingerprint("aB" * 32), "ab" * 32)
+        for malformed in (standard + ":", standard.replace(":", "", 1), standard.replace(":", "-"),
+                          " " + standard, "SHA256: " + standard, standard.replace("AB", "ZZ", 1)):
+            with self.subTest(malformed=malformed), self.assertRaises(ArgumentTypeError):
+                check.expected_signer_fingerprint(malformed)
+        with self.assertRaises(ArgumentTypeError):
+            check.expected_digest(standard)
 
     def test_expected_signer_validates_both_reported_certificates(self):
         wrong = check.Apk("org.example.app", 8, "b" * 64)

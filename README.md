@@ -77,7 +77,7 @@ If your release process already has the expected signing certificate fingerprint
 python apk_update_check.py installed.apk candidate.apk --expected-signer-sha256 "$TRUSTED_CERT_SHA256"
 ```
 
-Use 64 hexadecimal characters (case-insensitive, without separators). This compares the certificates verified by Android's `apksigner`, not the APK file checksum. A pair that matches itself but not the trusted certificate is refused (`unexpected_signer`). Don't use a fingerprint taken only from the APK you're trying to verify as your trusted value.
+Use 64 hexadecimal characters or 32 colon-separated byte pairs, such as the SHA-256 fingerprint shown by `keytool -list -v` (case-insensitive, without the `SHA256:` label). APK file checksums passed to `--expected-sha256` still use 64 hexadecimal characters without colons. This compares the certificates verified by Android's `apksigner`, not the APK file checksum. A pair that matches itself but not the trusted certificate is refused (`unexpected_signer`). Don't use a fingerprint taken only from the APK you're trying to verify as your trusted value.
 
 ### Inspect one APK
 
