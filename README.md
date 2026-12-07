@@ -43,6 +43,8 @@ Add `--json` to use the result in a script. Exit code `0` means the file checks 
 
 This is a file check, not a test install. It can’t guarantee that your device will accept the APK, that the file came from a trustworthy source, or that the app will preserve your data. It’s for standalone, single-signer APKs. Split installs, signer rotation, and extended version codes are outside its scope.
 
+Provide one standalone `.apk` per version. If your download is an Android App Bundle (`.aab`) or an APK archive (`.apks`, `.apkm`, `.xapk`), ask the publisher for a standalone APK. Renaming the file or choosing one split from the archive won’t make it a standalone APK.
+
 If the signer doesn’t match, stop. Don’t uninstall a working app to get around the mismatch, especially if it holds data you need.
 
 ## Tests
