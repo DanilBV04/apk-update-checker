@@ -69,6 +69,16 @@ python apk_update_check.py installed.apk candidate.apk --expected-package org.ex
 
 This does not replace signer, version, or optional checksum checks. Both APKs are inspected; if either application ID differs from the expected one, the checker refuses the update (`unexpected_application_id`).
 
+### Pin a trusted signing certificate
+
+If your release process already has the expected signing certificate fingerprint from a trusted source, require both APKs to match it:
+
+```sh
+python apk_update_check.py installed.apk candidate.apk --expected-signer-sha256 "$TRUSTED_CERT_SHA256"
+```
+
+Use 64 hexadecimal characters (case-insensitive, without separators). This compares the certificates verified by Android's `apksigner`, not the APK file checksum. A pair that matches itself but not the trusted certificate is refused (`unexpected_signer`). Don't use a fingerprint taken only from the APK you're trying to verify as your trusted value.
+
 ## Using JSON in scripts
 
 Use the exit code to decide whether to proceed. Use the JSON `reason`, not the human-readable `message`, to explain why. Treat anything other than a successful APK comparison as a stop: a `setup_ready` result only checks the tools.
@@ -76,7 +86,7 @@ Use the exit code to decide whether to proceed. Use the JSON `reason`, not the h
 | Exit code | `status` | `reason` values |
 | --- | --- | --- |
 | 0 | `pass` | `file_checks_passed` (APK comparison), `setup_ready` (setup only) |
-| 1 | `refused` | `package_mismatch`, `unexpected_application_id`, `signer_mismatch`, `not_newer`, `invalid_signature`, `checksum_mismatch` |
+| 1 | `refused` | `package_mismatch`, `unexpected_application_id`, `unexpected_signer`, `signer_mismatch`, `not_newer`, `invalid_signature`, `checksum_mismatch` |
 | 2 | `unknown` | `cannot_inspect`, `checksum_unavailable`, `setup_unavailable` |
 
 With `--json`, checks write one object to standard output with the keys `status`, `reason`, `message`, `installed`, and `candidate`. Each inspected APK is represented by an object with `application_id`, `version_code` (an integer), and `certificate_sha256` (a lowercase hex string). An APK that wasn’t successfully inspected is represented by `null`, even if the other APK was inspected. Both fields are `null` in setup mode.

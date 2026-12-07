@@ -49,6 +49,30 @@ class CheckerTests(unittest.TestCase):
                 self.assertEqual(check.compare(self.current, apk).reason, reason)
         self.assertEqual(check.compare(self.current, self.same_signer).status, "pass")
 
+    def test_expected_signer_validates_both_reported_certificates(self):
+        wrong = check.Apk("org.example.app", 8, "b" * 64)
+        for apk, fingerprint, code, reason in (
+            (self.same_signer, "A" * 64, 0, "file_checks_passed"),
+            (self.same_signer, "B" * 64, 1, "unexpected_signer"),
+            (wrong, "A" * 64, 1, "unexpected_signer"),
+            (wrong, "B" * 64, 1, "unexpected_signer"),
+        ):
+            with self.subTest(apk=apk, fingerprint=fingerprint), patch.object(check, "sdk_commands"), \
+                 patch.object(check, "inspect", side_effect=[self.current, apk]), \
+                 contextlib.redirect_stdout(io.StringIO()) as output:
+                rc = check.main(["old.apk", "new.apk", "--expected-signer-sha256", fingerprint, "--json"])
+            self.assertEqual((rc, json.loads(output.getvalue())["reason"]), (code, reason))
+
+    def test_expected_signer_is_only_for_comparisons_and_rejects_bad_digests(self):
+        for args in (
+            ["old.apk", "new.apk", "--expected-signer-sha256", "z" * 64],
+            ["--check-setup", "--expected-signer-sha256", "a" * 64],
+        ):
+            with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()), \
+                 self.assertRaises(SystemExit) as error:
+                check.main(args)
+            self.assertEqual(error.exception.code, 2)
+
     def test_expected_package_rejects_matching_apks_for_another_app(self):
         for expected, code, reason in (
             ("org.example.app", 0, "file_checks_passed"),
