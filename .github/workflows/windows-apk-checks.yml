@@ -1,0 +1,36 @@
+name: Windows real-APK checks
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apk_update_check.py'
+      - 'tests/apk_cli_integration.py'
+      - '.github/workflows/windows-apk-checks.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk-integration:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Test real APKs with the runner's Android SDK
+        shell: pwsh
+        run: |
+          if (-not $env:ANDROID_HOME -or -not $env:JAVA_HOME_21_X64) {
+            throw 'Expected Android SDK and JDK 21 on the Windows runner.'
+          }
+          $env:JAVA_HOME = $env:JAVA_HOME_21_X64
+          $buildTools = Join-Path $env:ANDROID_HOME 'build-tools/36.0.0'
+          $androidJar = Join-Path $env:ANDROID_HOME 'platforms/android-36/android.jar'
+          python -B tests/apk_cli_integration.py --build-tools "$buildTools" --android-jar "$androidJar"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
