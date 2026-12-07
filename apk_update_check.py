@@ -27,6 +27,10 @@ class Refused(InspectionError):
     """The supplied APK fails signature verification."""
 
 
+class UnsupportedSplit(InspectionError):
+    """The package is a split or requires other APK files."""
+
+
 class UnsupportedSigners(InspectionError):
     """Signature verification passed but the APK has multiple signing certificates."""
 
@@ -66,11 +70,13 @@ def check_manifest_tree(output: str) -> None:
     # Reject feature/configuration splits, base packages that require splits, and
     # versionCodeMajor, which aapt badging can omit from the short version code.
     if re.search(r"(?m)^\s*(?:A: (?:split|configForSplit)(?:\(|=)|E: uses-split(?:\s|\(|$))", output):
-        raise InspectionError("Split APKs are not supported; provide one standalone APK per version.")
+        raise UnsupportedSplit("Split APKs are not supported; provide one standalone APK per version.")
     for line in output.splitlines():
         if re.search(r"^\s*A: android:(?:isSplitRequired|isFeatureSplit|versionCodeMajor)(?:\(|=)", line):
             if not re.search(r"=\(type 0x(?:10|12)\)0x0(?:\s|$)", line):
-                raise InspectionError("Split-dependent APKs and extended version codes are not supported.")
+                if re.search(r"android:(?:isSplitRequired|isFeatureSplit)(?:\(|=)", line):
+                    raise UnsupportedSplit("This APK depends on splits; provide one standalone APK per version.")
+                raise InspectionError("Extended version codes are not supported.")
 
 
 def parse_signer(output: str) -> str:
@@ -162,8 +168,8 @@ def inspect(path: Path, commands: tuple[list[str], list[str]]) -> Apk:
             raise InspectionError(f"{label} could not verify the input.")
         return p.stdout
 
-    application_id, version = parse_badging(run([*aapt, "dump", "badging", apk], "APK metadata reader"))
     check_manifest_tree(run([*aapt, "dump", "xmltree", apk, "AndroidManifest.xml"], "Manifest reader"))
+    application_id, version = parse_badging(run([*aapt, "dump", "badging", apk], "APK metadata reader"))
     certificate = parse_signer(run([*signer, "verify", "--print-certs", apk], "APK signature verifier", True))
     return Apk(application_id, version, certificate)
 
@@ -269,6 +275,8 @@ def check_pair(
             if result.status == "pass" and expected_sha256 is not None:
                 return replace(result, message="Candidate SHA-256 matched. " + result.message)
             return result
+    except UnsupportedSplit as exc:
+        return Result("unknown", "unsupported_split", f"{side}: {exc}", before, after)
     except UnsupportedSigners as exc:
         return Result("unknown", "unsupported_signers", f"{side}: {exc}", before, after)
     except Refused as exc:
@@ -288,6 +296,8 @@ def inspect_single(path: Path, build_tools: Path | None) -> Result:
         commands = sdk_commands(build_tools)
         side = "APK"
         apk = inspect(path, commands)
+    except UnsupportedSplit as exc:
+        return Result("unknown", "unsupported_split", f"{side}: {exc}")
     except UnsupportedSigners as exc:
         return Result("unknown", "unsupported_signers", f"{side}: {exc}")
     except Refused as exc:
