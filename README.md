@@ -57,6 +57,32 @@ python apk_update_check.py installed.apk candidate.apk --expected-sha256 "$EXPEC
 
 Set `EXPECTED_SHA256` to the 64-character hex checksum (uppercase or lowercase). This is the checksum of the APK file, not its signing certificate. The checker hashes the candidate into a temporary local copy and checks that copy’s metadata and signature. The copy needs enough disk space for the APK and is deleted afterward. A mismatch returns `1` (`checksum_mismatch`); inability to copy or hash returns `2` (`checksum_unavailable`). A matching checksum is not a substitute for a trusted source or a signature check.
 
+## Using JSON in scripts
+
+Use the exit code to decide whether to proceed. Use the JSON `reason`, not the human-readable `message`, to explain why. Treat anything other than a successful APK comparison as a stop: a `setup_ready` result only checks the tools.
+
+| Exit code | `status` | `reason` values |
+| --- | --- | --- |
+| 0 | `pass` | `file_checks_passed` (APK comparison), `setup_ready` (setup only) |
+| 1 | `refused` | `package_mismatch`, `signer_mismatch`, `not_newer`, `invalid_signature`, `checksum_mismatch` |
+| 2 | `unknown` | `cannot_inspect`, `checksum_unavailable`, `setup_unavailable` |
+
+With `--json`, checks write one object to standard output with the keys `status`, `reason`, `message`, `installed`, and `candidate`. Each inspected APK is represented by an object with `application_id`, `version_code` (an integer), and `certificate_sha256` (a lowercase hex string). An APK that wasn’t successfully inspected is represented by `null`, even if the other APK was inspected. Both fields are `null` in setup mode.
+
+For example, when the candidate doesn’t match the supplied checksum, the checker exits `1` before inspecting either APK and prints:
+
+```json
+{
+  "candidate": null,
+  "installed": null,
+  "message": "The candidate APK does not match the expected SHA-256 checksum.",
+  "reason": "checksum_mismatch",
+  "status": "refused"
+}
+```
+
+Argument errors are different: they exit `2` with usage text on standard error and no JSON on standard output, even with `--json`. A script should handle missing or malformed JSON as a failure to check, not as permission to install.
+
 ## What a pass doesn’t mean
 
 This is a file check, not a test install. It can’t guarantee that your device will accept the APK, that the file came from a trustworthy source, or that the app will preserve your data. It’s for standalone, single-signer APKs. Split installs, signer rotation, and extended version codes are outside its scope.

@@ -49,6 +49,31 @@ class CheckerTests(unittest.TestCase):
                 self.assertEqual(check.compare(self.current, apk).reason, reason)
         self.assertEqual(check.compare(self.current, self.same_signer).status, "pass")
 
+    def test_documented_json_example_and_usage_error(self):
+        import sys
+
+        cli = Path(check.__file__).resolve()
+        readme = (cli.parent / "README.md").read_text(encoding="utf-8")
+        example = json.loads(readme.split("```json\n", 1)[1].split("\n```", 1)[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            candidate = Path(tmp) / "candidate.apk"
+            candidate.write_bytes(b"disposable fixture; the SDK must not open this")
+            result = subprocess.run(
+                [sys.executable, str(cli), "installed.apk", str(candidate),
+                 "--expected-sha256", "0" * 64, "--json"],
+                capture_output=True, text=True, timeout=10,
+            )
+            usage = subprocess.run(
+                [sys.executable, str(cli), str(candidate), "--json"],
+                capture_output=True, text=True, timeout=10,
+            )
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout), example)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(usage.returncode, 2)
+        self.assertEqual(usage.stdout, "")
+        self.assertIn("provide both installed and candidate APKs", usage.stderr)
+
     def test_json_and_exit_codes(self):
         variants = [(self.same_signer, 0, "pass"),
                     (self.current, 1, "refused"),
