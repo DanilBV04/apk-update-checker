@@ -40,6 +40,7 @@ class Apk:
     application_id: str
     version_code: int
     certificate_sha256: str
+    min_sdk: int | None = None
 
 
 @dataclass(frozen=True)
@@ -62,6 +63,27 @@ def parse_badging(output: str) -> tuple[str, int]:
     if not 1 <= code <= 2_147_483_647:
         raise InspectionError("Only positive standard version codes are supported.")
     return match[1], code
+
+
+def api_level(value: str) -> int:
+    if not re.fullmatch(r"[0-9]{1,10}", value) or not 1 <= int(value) <= 2_147_483_647:
+        raise argparse.ArgumentTypeError("expected a positive integer Android API level")
+    return int(value)
+
+
+def parse_min_sdk(badging: str) -> int | None:
+    lines = [line for line in badging.splitlines() if line.startswith("sdkVersion:")]
+    if not lines:
+        return 1
+    if len(lines) != 1:
+        return None
+    match = re.fullmatch(r"sdkVersion:'([^']+)'", lines[0])
+    if not match:
+        return None
+    try:
+        return api_level(match[1])
+    except argparse.ArgumentTypeError:
+        return None
 
 
 def check_manifest_tree(output: str) -> None:
@@ -169,9 +191,10 @@ def inspect(path: Path, commands: tuple[list[str], list[str]]) -> Apk:
         return p.stdout
 
     check_manifest_tree(run([*aapt, "dump", "xmltree", apk, "AndroidManifest.xml"], "Manifest reader"))
-    application_id, version = parse_badging(run([*aapt, "dump", "badging", apk], "APK metadata reader"))
+    badging = run([*aapt, "dump", "badging", apk], "APK metadata reader")
+    application_id, version = parse_badging(badging)
     certificate = parse_signer(run([*signer, "verify", "--print-certs", apk], "APK signature verifier", True))
-    return Apk(application_id, version, certificate)
+    return Apk(application_id, version, certificate, parse_min_sdk(badging))
 
 
 def compare(installed: Apk, candidate: Apk) -> Result:
@@ -234,6 +257,7 @@ def check_pair(
     expected_sha256: str | None = None,
     expected_application_id: str | None = None,
     expected_signer_sha256: str | None = None,
+    device_api: int | None = None,
 ) -> Result:
     before = after = None
     try:
@@ -272,6 +296,14 @@ def check_pair(
                 return Result("refused", "unexpected_signer",
                               "Both APKs must match the expected signing certificate.", before, after)
             result = compare(before, after)
+            if result.status == "pass" and device_api is not None:
+                if after.min_sdk is None:
+                    return Result("unknown", "minimum_sdk_unknown",
+                                  "Could not determine a numeric minimum Android API level.", before, after)
+                if after.min_sdk > device_api:
+                    return Result("refused", "device_api_too_low",
+                                  f"The candidate needs Android API {after.min_sdk}; "
+                                  f"the supplied device API is {device_api}.", before, after)
             if result.status == "pass" and expected_sha256 is not None:
                 return replace(result, message="Candidate SHA-256 matched. " + result.message)
             return result
@@ -323,6 +355,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="require both APKs to have this Android application ID")
     p.add_argument("--expected-signer-sha256", type=expected_digest, metavar="HEX",
                    help="require both verified signers to match a trusted certificate SHA-256 fingerprint")
+    p.add_argument("--device-api", type=api_level, metavar="LEVEL",
+                   help="require the candidate minimum Android API level to fit this device API")
     p.add_argument("--json", action="store_true", help="machine-readable result")
     p.add_argument("--version", action="version", version=VERSION)
     args = p.parse_args(argv)
@@ -335,18 +369,23 @@ def main(argv: list[str] | None = None) -> int:
             p.error("--check-setup does not take --expected-package")
         if args.expected_signer_sha256 is not None:
             p.error("--check-setup does not take --expected-signer-sha256")
+        if args.device_api is not None:
+            p.error("--check-setup does not take --device-api")
         outcome = check_setup(args.build_tools)
     elif args.inspect is not None:
         if args.installed is not None or args.candidate is not None:
             p.error("--inspect does not take positional APK arguments")
         if any(x is not None for x in (args.expected_sha256, args.expected_package, args.expected_signer_sha256)):
             p.error("--inspect does not take --expected-* comparison options")
+        if args.device_api is not None:
+            p.error("--inspect does not take --device-api")
         outcome = inspect_single(args.inspect, args.build_tools)
     else:
         if args.installed is None or args.candidate is None:
             p.error("provide both installed and candidate APKs, or use --check-setup")
         outcome = check_pair(args.installed, args.candidate, args.build_tools,
-                             args.expected_sha256, args.expected_package, args.expected_signer_sha256)
+                             args.expected_sha256, args.expected_package,
+                             args.expected_signer_sha256, args.device_api)
     if args.json:
         print(json.dumps(asdict(outcome), sort_keys=True))
     else:
@@ -355,6 +394,8 @@ def main(argv: list[str] | None = None) -> int:
         if outcome.reason == "apk_inspected" and after:
             print(f"{after.application_id} (version code {after.version_code})")
             print(f"Signing certificate SHA-256: {after.certificate_sha256}")
+            if after.min_sdk is not None:
+                print(f"Minimum Android API: {after.min_sdk}")
         elif before and after:
             print(f"{before.application_id} ({before.version_code}) -> "
                   f"{after.application_id} ({after.version_code})")

@@ -55,12 +55,12 @@ def build_fixtures(root, aapt, signer, keytool, android_jar):
             root,
         )
 
-    def build(name, version, alias=None, package="org.example.apkchecker", major="", split=""):
+    def build(name, version, alias=None, package="org.example.apkchecker", major="", split="", min_sdk=24):
         manifest = root / "AndroidManifest.xml"
         manifest.write_text(
             '<manifest xmlns:android="http://schemas.android.com/apk/res/android"'
             f' package="{package}" android:versionCode="{version}"{major}{split}>\n'
-            '  <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="28"/>\n'
+            f'  <uses-sdk android:minSdkVersion="{min_sdk}" android:targetSdkVersion="28"/>\n'
             '  <application android:hasCode="false"/>\n'
             '</manifest>\n',
             encoding="utf-8",
@@ -78,7 +78,7 @@ def build_fixtures(root, aapt, signer, keytool, android_jar):
         return output
 
     installed = build("installed", 7, "first")
-    newer = build("newer", 8, "first")
+    newer = build("newer", 8, "first", min_sdk=28)
     unsigned_pair = build("multi-signer-input", 8)
     multi_signer = root / "multi-signer.apk"
     # APK Signature Scheme v2 supports multiple signers without signer rotation.
@@ -133,6 +133,10 @@ def exercise(root, build_tools, android_jar):
     if fingerprint is None:
         raise RuntimeError("Could not read the disposable fixture certificate fingerprint")
     cases += [
+        ("device API below new minimum", installed, newer, (1, "refused", "device_api_too_low"),
+         ["--device-api", "27"]),
+        ("device API matches new minimum", installed, newer, (0, "pass", "file_checks_passed"),
+         ["--device-api", "28"]),
         ("trusted signer certificate", installed, newer, (0, "pass", "file_checks_passed"),
          ["--expected-signer-sha256", fingerprint[1].upper()]),
         ("matching pair with an untrusted signer", installed, newer, (1, "refused", "unexpected_signer"),
