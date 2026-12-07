@@ -78,6 +78,28 @@ class CheckerTests(unittest.TestCase):
                 self.assertEqual(check.compare(self.current, apk).reason, reason)
         self.assertEqual(check.compare(self.current, self.same_signer).status, "pass")
 
+    def test_inspect_checksum_checks_the_snapshot_and_deletes_it(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(check, "sdk_commands"), \
+             patch.object(check, "inspect", return_value=self.current) as inspect, \
+             contextlib.redirect_stdout(io.StringIO()) as output:
+            path = Path(tmp) / "file.apk"
+            path.write_bytes(b"fixture")
+            digest = hashlib.sha256(b"fixture").hexdigest()
+            rc = check.main(["--inspect", str(path), "--expected-sha256", digest, "--json"])
+            copied = inspect.call_args.args[0]
+            self.assertNotEqual(path, copied)
+            self.assertFalse(copied.exists())
+        self.assertEqual((rc, json.loads(output.getvalue())["reason"]), (0, "apk_inspected"))
+
+    def test_inspect_mismatched_digest_prevents_sdk_start(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(check, "sdk_commands") as sdk, \
+             contextlib.redirect_stdout(io.StringIO()) as output:
+            path = Path(tmp) / "file.apk"
+            path.write_bytes(b"fixture")
+            rc = check.main(["--inspect", str(path), "--expected-sha256", "0" * 64, "--json"])
+        self.assertEqual((rc, json.loads(output.getvalue())["reason"]), (1, "checksum_mismatch"))
+        sdk.assert_not_called()
+
     def test_inspect_one_apk_is_not_an_update_verdict(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(check, "sdk_commands"), \
              patch.object(check, "inspect", return_value=self.current) as inspect, \
