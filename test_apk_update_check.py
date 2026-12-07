@@ -8,6 +8,7 @@ from argparse import ArgumentTypeError
 from pathlib import Path
 import tempfile
 import unittest
+from zipfile import ZipFile
 from unittest.mock import call, patch
 
 import apk_update_check as check
@@ -43,6 +44,29 @@ class CheckerTests(unittest.TestCase):
         self.assertEqual(check.parse_min_sdk("sdkVersion:'28'"), 28)
         self.assertIsNone(check.parse_min_sdk("sdkVersion:'Preview'"))
         self.assertIsNone(check.parse_min_sdk("sdkVersion:'26'\nsdkVersion:'28'"))
+
+    def test_native_abi_check_uses_standard_library_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = Path(tmp) / "native-fixture.apk"
+            with ZipFile(apk, "w") as archive:
+                for name in ("lib/arm64-v8a/libone.so", "lib/x86_64/libtwo.so",
+                             "lib/arm64-v8a/libthree.so", "assets/lib/x86/libunused.so",
+                             "lib/x86/README.txt"):
+                    archive.writestr(name, "fixture")
+            self.assertEqual(check.read_native_abis(apk), ("arm64-v8a", "x86_64"))
+
+    def test_device_abis_accept_any_declared_match_or_no_standard_libraries(self):
+        for libraries, expected in (
+                (("arm64-v8a",), (0, "file_checks_passed")),
+                (("x86_64",), (1, "device_abi_mismatch")),
+                ((), (0, "file_checks_passed"))):
+            apk = check.Apk("org.example.app", 8, "a" * 64, 28, libraries)
+            with self.subTest(libraries=libraries), patch.object(check, "sdk_commands"), \
+                 patch.object(check, "inspect", side_effect=[self.current, apk]), \
+                 contextlib.redirect_stdout(io.StringIO()) as output:
+                rc = check.main(["old.apk", "new.apk", "--device-abi", "armeabi-v7a",
+                                 "--device-abi", "arm64-v8a", "--json"])
+            self.assertEqual((rc, json.loads(output.getvalue())["reason"]), expected)
 
     def test_expected_version_code_keeps_the_newer_version_requirement(self):
         for after, version, expected in (

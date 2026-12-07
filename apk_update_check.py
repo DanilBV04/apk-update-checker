@@ -12,11 +12,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from zipfile import BadZipFile, ZipFile
 
 VERSION = "0.1.0"
 PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+")
 DIGEST = re.compile(r"[0-9a-fA-F]{64}")
 SDK_VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+ABI = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
+NATIVE_LIBRARY = re.compile(r"lib/([^/]+)/lib[^/]+\.so")
 
 
 class InspectionError(Exception):
@@ -45,6 +48,7 @@ class Apk:
     version_code: int
     certificate_sha256: str
     min_sdk: int | None = None
+    native_abis: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -179,6 +183,21 @@ def require_apk_extension(path: Path) -> None:
         raise InspectionError("Provide a local file ending in .apk.")
 
 
+def abi_name(value: str) -> str:
+    if not ABI.fullmatch(value):
+        raise argparse.ArgumentTypeError("expected an Android ABI name such as arm64-v8a or x86_64")
+    return value
+
+
+def read_native_abis(path: Path) -> tuple[str, ...]:
+    try:
+        with ZipFile(path) as archive:
+            matches = (NATIVE_LIBRARY.fullmatch(file.filename) for file in archive.infolist() if not file.is_dir())
+            return tuple(sorted({match[1] for match in matches if match and ABI.fullmatch(match[1])}))
+    except (BadZipFile, OSError):
+        raise InspectionError("Could not read the APK’s native library directory.") from None
+
+
 def inspect(path: Path, commands: tuple[list[str], list[str]]) -> Apk:
     require_apk_extension(path)
     if not path.is_file():
@@ -206,7 +225,7 @@ def inspect(path: Path, commands: tuple[list[str], list[str]]) -> Apk:
     badging = run([*aapt, "dump", "badging", apk], "APK metadata reader")
     application_id, version = parse_badging(badging)
     certificate = parse_signer(run([*signer, "verify", "--print-certs", apk], "APK signature verifier", True))
-    return Apk(application_id, version, certificate, parse_min_sdk(badging))
+    return Apk(application_id, version, certificate, parse_min_sdk(badging), read_native_abis(Path(apk)))
 
 
 def compare(installed: Apk, candidate: Apk) -> Result:
@@ -307,6 +326,7 @@ def check_pair(
     expected_signer_sha256: str | None = None,
     device_api: int | None = None,
     expected_version_code: int | None = None,
+    device_abis: list[str] | None = None,
 ) -> Result:
     before = after = None
     try:
@@ -347,6 +367,14 @@ def check_pair(
                     return Result("refused", "device_api_too_low",
                                   f"The candidate needs Android API {after.min_sdk}; "
                                   f"the supplied device API is {device_api}.", before, after)
+            if result.status == "pass" and device_abis:
+                if after.native_abis is None:
+                    return Result("unknown", "native_abi_unknown",
+                                  "Could not determine the APK’s packaged native ABIs.", before, after)
+                if after.native_abis and set(after.native_abis).isdisjoint(device_abis):
+                    return Result("refused", "device_abi_mismatch",
+                                  "The APK’s packaged native libraries do not match a supplied device ABI.",
+                                  before, after)
             if result.status == "pass" and expected_sha256 is not None:
                 return replace(result, message="Candidate SHA-256 matched. " + result.message)
             return result
@@ -415,6 +443,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="require the candidate minimum Android API level to fit this device API")
     p.add_argument("--expected-version-code", type=standard_version_code, metavar="CODE",
                    help="require this exact candidate version code in addition to it being newer")
+    p.add_argument("--device-abi", type=abi_name, action="append", metavar="ABI",
+                   help="supply an ABI supported by the device (repeat to supply several)")
     p.add_argument("--json", action="store_true", help="machine-readable result")
     p.add_argument("--version", action="version", version=VERSION)
     args = p.parse_args(argv)
@@ -431,6 +461,8 @@ def main(argv: list[str] | None = None) -> int:
             p.error("--check-setup does not take --device-api")
         if args.expected_version_code is not None:
             p.error("--check-setup does not take --expected-version-code")
+        if args.device_abi:
+            p.error("--check-setup does not take --device-abi")
         outcome = check_setup(args.build_tools)
     elif args.inspect is not None:
         if args.installed is not None or args.candidate is not None:
@@ -441,6 +473,8 @@ def main(argv: list[str] | None = None) -> int:
             p.error("--inspect does not take --device-api")
         if args.expected_version_code is not None:
             p.error("--inspect does not take --expected-version-code")
+        if args.device_abi:
+            p.error("--inspect does not take --device-abi")
         outcome = inspect_single(args.inspect, args.build_tools, args.expected_sha256)
     else:
         if args.installed is None or args.candidate is None:
@@ -448,7 +482,7 @@ def main(argv: list[str] | None = None) -> int:
         outcome = check_pair(args.installed, args.candidate, args.build_tools,
                              args.expected_sha256, args.expected_package,
                              args.expected_signer_sha256, args.device_api,
-                             expected_version_code=args.expected_version_code)
+                             expected_version_code=args.expected_version_code, device_abis=args.device_abi)
     if args.json:
         print(json.dumps(asdict(outcome), sort_keys=True))
     else:
@@ -459,6 +493,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Signing certificate SHA-256: {after.certificate_sha256}")
             if after.min_sdk is not None:
                 print(f"Minimum Android API: {after.min_sdk}")
+            if after.native_abis:
+                print("Packaged native ABIs: " + ", ".join(after.native_abis))
         elif before and after:
             print(f"{before.application_id} ({before.version_code}) -> "
                   f"{after.application_id} ({after.version_code})")
