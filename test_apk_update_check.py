@@ -2,10 +2,11 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import apk_update_check as check
 
@@ -110,6 +111,38 @@ class CheckerTests(unittest.TestCase):
                 self.assertTrue(result["message"].startswith(side + ": "))
                 self.assertIn(message, result["message"])
                 self.assertNotIn("fixture", result["message"])
+
+    def test_check_setup_probes_both_tools_without_inspecting_apks(self):
+        tools = (["/private/aapt"], ["/private/java", "-jar", "/private/apksigner.jar"])
+        with patch.object(check, "sdk_commands", return_value=tools) as sdk, \
+             patch.object(check.subprocess, "run") as run, patch.object(check, "inspect") as inspect, \
+             contextlib.redirect_stdout(io.StringIO()) as output:
+            run.return_value.returncode = 0
+            rc = check.main(["--check-setup", "--build-tools", "tool directory", "--json"])
+        sdk.assert_called_once_with(Path("tool directory"))
+        inspect.assert_not_called()
+        flags = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "timeout": 15, "check": False}
+        self.assertEqual(run.call_args_list,
+                         [call([*tools[0], "version"], **flags), call([*tools[1], "version"], **flags)])
+        result = json.loads(output.getvalue())
+        self.assertEqual((rc, result["status"], result["reason"]), (0, "pass", "setup_ready"))
+        self.assertIsNone(result["installed"])
+        self.assertIsNone(result["candidate"])
+        self.assertNotIn("/private/", output.getvalue())
+
+    def test_check_setup_reports_a_tool_failure_without_raw_output(self):
+        tools = (["aapt"], ["java", "-jar", "apksigner.jar"])
+        for failure, label in [(subprocess.TimeoutExpired("sensitive path", 15), "aapt"),
+                               (subprocess.CompletedProcess([], 1), "apksigner (Java)")]:
+            outcomes = [failure] if label == "aapt" else [subprocess.CompletedProcess([], 0), failure]
+            with self.subTest(label=label), patch.object(check, "sdk_commands", return_value=tools), \
+                 patch.object(check.subprocess, "run", side_effect=outcomes), \
+                 contextlib.redirect_stdout(io.StringIO()) as output:
+                rc = check.main(["--check-setup", "--json"])
+            result = json.loads(output.getvalue())
+            self.assertEqual((rc, result["status"], result["reason"]), (2, "unknown", "setup_unavailable"))
+            self.assertIn(label, result["message"])
+            self.assertNotIn("sensitive path", output.getvalue())
 
     def test_missing_apk_does_not_run_tools(self):
         with patch.object(check.subprocess, "run") as run, self.assertRaises(check.InspectionError):

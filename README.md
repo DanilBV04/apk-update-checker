@@ -39,6 +39,14 @@ If you prefer an explicit override, use `--build-tools "C:\path\to\Sdk\build-too
 
 Add `--json` to use the result in a script. Exit code `0` means the file checks passed, `1` means the update was refused, and `2` means the checker couldn’t decide. An equal version is refused by design, even though Android can allow some reinstalls.
 
+To check that the tools actually start before choosing APKs, run:
+
+```sh
+python apk_update_check.py --check-setup
+```
+
+This runs the version commands for `aapt` and `apksigner`. It accepts `--build-tools` and `--json`, but no APK arguments. It exits `0` if both tools run and `2` if they can’t. A pass here confirms only that the tools start, not that any APK was checked.
+
 ## What a pass doesn’t mean
 
 This is a file check, not a test install. It can’t guarantee that your device will accept the APK, that the file came from a trustworthy source, or that the app will preserve your data. It’s for standalone, single-signer APKs. Split installs, signer rotation, and extended version codes are outside its scope.
