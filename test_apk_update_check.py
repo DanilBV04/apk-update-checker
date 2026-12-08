@@ -83,6 +83,22 @@ class CheckerTests(unittest.TestCase):
             self.assertEqual((rc, report["reason"]), expected)
             self.assertEqual("debuggable" in report["candidate"], bool(flag))
 
+    def test_reported_signature_schemes_and_required_policy(self):
+        v2 = "Verified using v2 scheme (APK Signature Scheme v2): true"
+        v31 = "Verified using v3.1 scheme (APK Signature Scheme v3.1): true"
+        self.assertEqual(check.parse_signature_schemes(v2 + "\n" + v31), ("v2", "v3.1"))
+        self.assertIsNone(check.parse_signature_schemes(v2 + "\n" + v2))
+        self.assertIsNone(check.parse_signature_schemes("No signing scheme information"))
+        for schemes, expected in ((("v2",), (0, "file_checks_passed")),
+                                  (("v1",), (1, "modern_signature_required")),
+                                  (None, (2, "signature_scheme_unknown"))):
+            apk = check.Apk("org.example.app", 8, "a" * 64, signature_schemes=schemes)
+            with self.subTest(schemes=schemes), patch.object(check, "sdk_commands"), \
+                 patch.object(check, "inspect", side_effect=[self.current, apk]), \
+                 contextlib.redirect_stdout(io.StringIO()) as output:
+                rc = check.main(["old.apk", "new.apk", "--require-modern-signature", "--json"])
+            self.assertEqual((rc, json.loads(output.getvalue())["reason"]), expected)
+
     def test_native_abi_check_uses_standard_library_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
             apk = Path(tmp) / "native-fixture.apk"
