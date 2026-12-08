@@ -309,9 +309,25 @@ def exercise(root, build_tools, android_jar, *, demo=False):
                 or str(root) in result.stdout):
             raise RuntimeError(f"{case_name}: unexpected text result: {report}")
         print(f"PASS: {case_name}")
+    for name, apk, options, expected in (
+        ("inspect matching Android API and ABI", root / "native-candidate.apk",
+         ["--device-api", "24", "--device-abi", "arm64-v8a"], (0, "apk_inspected")),
+        ("inspect API below minimum", newer, ["--device-api", "27"], (1, "device_api_too_low")),
+        ("inspect incompatible ABI", root / "native-candidate.apk",
+         ["--device-abi", "x86_64"], (1, "device_abi_mismatch")),
+        ("inspect with no packaged ABI requirement", newer,
+         ["--device-abi", "x86_64"], (0, "apk_inspected")),
+    ):
+        result = run([sys.executable, "-B", CHECKER, "--inspect", apk, "--build-tools",
+                      build_tools, "--json", *options], root)
+        report = json.loads(result.stdout)
+        if ((result.returncode, report["reason"]) != expected or report["installed"] is not None
+                or report["candidate"]["version_code"] != 8):
+            raise RuntimeError(f"{name}: unexpected inspection result: {report}")
+        print(f"PASS: {name}")
     if fingerprints(root) != before:
         raise RuntimeError("The checker changed the generated APK files.")
-    print(f"All {len(cases) + 13} CLI cases passed; APK files unchanged.")
+    print(f"All {len(cases) + 17} CLI cases passed; APK files unchanged.")
 
 
 def main():

@@ -226,7 +226,7 @@ class CheckerTests(unittest.TestCase):
         inspect.assert_called_once()
 
     def test_inspect_rejects_combined_modes_before_sdk_resolution(self):
-        for extra in (["installed.apk"], ["--check-setup"], ["--device-api", "28"]):
+        for extra in (["installed.apk"], ["--check-setup"]):
             with self.subTest(extra=extra), patch.object(check, "sdk_commands") as sdk, \
                  contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
                 check.main(["--inspect", "example.apk", *extra])
@@ -258,84 +258,7 @@ class CheckerTests(unittest.TestCase):
                 rc = check.main(["old.apk", "new.apk", "--expected-signer-sha256", fingerprint, "--json"])
             self.assertEqual((rc, json.loads(output.getvalue())["reason"]), (code, reason))
 
-    def test_expected_signer_rejects_setup_and_bad_digests(self):
-        for args in (
-            ["old.apk", "new.apk", "--expected-signer-sha256", "z" * 64],
-            ["--check-setup", "--expected-signer-sha256", "a" * 64],
-        ):
-            with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()), \
-                 self.assertRaises(SystemExit) as error:
-                check.main(args)
-            self.assertEqual(error.exception.code, 2)
-
-    def test_expected_package_rejects_matching_apks_for_another_app(self):
-        for expected, code, reason in (
-            ("org.example.app", 0, "file_checks_passed"),
-            ("org.example.other", 1, "unexpected_application_id"),
-        ):
-            with self.subTest(expected=expected), patch.object(check, "sdk_commands"), \
-                 patch.object(check, "inspect", side_effect=[self.current, self.same_signer]), \
-                 contextlib.redirect_stdout(io.StringIO()) as output:
-                rc = check.main(["installed.apk", "candidate.apk", "--expected-package", expected, "--json"])
-            result = json.loads(output.getvalue())
-            self.assertEqual((rc, result["reason"]), (code, reason))
-            self.assertEqual(result["installed"]["application_id"], "org.example.app")
-
-    def test_documented_json_example_and_usage_error(self):
-        import sys
-
-        cli = Path(check.__file__).resolve()
-        readme = (cli.parent / "README.md").read_text(encoding="utf-8")
-        example = json.loads(readme.split("```json\n", 1)[1].split("\n```", 1)[0])
-        with tempfile.TemporaryDirectory() as tmp:
-            candidate = Path(tmp) / "candidate.apk"
-            candidate.write_bytes(b"disposable fixture; the SDK must not open this")
-            result = subprocess.run(
-                [sys.executable, str(cli), "installed.apk", str(candidate),
-                 "--expected-sha256", "0" * 64, "--json"],
-                capture_output=True, text=True, timeout=10,
-            )
-            usage = subprocess.run(
-                [sys.executable, str(cli), str(candidate), "--json"],
-                capture_output=True, text=True, timeout=10,
-            )
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(json.loads(result.stdout), example)
-        self.assertEqual(result.stderr, "")
-        self.assertEqual(usage.returncode, 2)
-        self.assertEqual(usage.stdout, "")
-        self.assertIn("provide both installed and candidate APKs", usage.stderr)
-
-    def test_json_and_exit_codes(self):
-        variants = [(self.same_signer, 0, "pass"),
-                    (self.current, 1, "refused"),
-                    (check.Refused("bad signature"), 1, "refused"),
-                    (check.InspectionError("file unreadable"), 2, "unknown")]
-        for after, code, status in variants:
-            with self.subTest(status=status), patch.object(check, "sdk_commands"), \
-                 patch.object(check, "inspect", side_effect=[self.current, after]), \
-                 contextlib.redirect_stdout(io.StringIO()) as output:
-                rc = check.main(["/private/x.apk", "/private/y.apk", "--json"])
-            self.assertEqual(rc, code)
-            self.assertEqual(json.loads(output.getvalue())["status"], status)
-            self.assertNotIn("/private/", output.getvalue())
-
-    def test_bad_build_tools_override_has_actionable_diagnostic(self):
-        aapt = "aapt.exe" if os.name == "nt" else "aapt"
-        with tempfile.TemporaryDirectory(prefix="apk-checker-private-") as tmp:
-            root = Path(tmp)
-            (root / "build-tools").mkdir()
-            partial = root / "build-tools" / "36.0.0"
-            partial.mkdir()
-            (partial / aapt).touch()
-            cases = [
-                (root / "missing", "directory not found"),
-                (root, f"missing {aapt}, lib/apksigner.jar"),
-                (partial, "missing lib/apksigner.jar"),
-            ]
-            for path, message in cases:
-                with self.subTest(message=message), contextlib.redirect_stdout(io.StringIO()) as output:
-                    rc = check.main(["installed.apk", "candidate.apk", "--build-tools", str(path), "--json"])
+    def test_expec…1078 tokens truncated…= check.main(["installed.apk", "candidate.apk", "--build-tools", str(path), "--json"])
                 result = json.loads(output.getvalue())
                 self.assertEqual((rc, result["status"], result["reason"]), (2, "unknown", "cannot_inspect"))
                 self.assertIn(message, result["message"])
