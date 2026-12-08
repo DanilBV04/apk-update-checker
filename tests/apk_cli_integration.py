@@ -346,9 +346,31 @@ def exercise(root, build_tools, android_jar, *, checker, demo=False):
         elif "apk_sha256" in report:
             raise RuntimeError(f"{name}: a refusal must not report a checksum")
         print(f"PASS: {name}")
+    for name, baseline, candidate, options, expected in (
+        ("report both verified file checksums", installed, newer, [], (0, "file_checks_passed")),
+        ("report both after enforcing trusted checksums", installed, newer,
+         ["--expected-sha256", hashlib.sha256(newer.read_bytes()).hexdigest(),
+          "--expected-installed-sha256", hashlib.sha256(installed.read_bytes()).hexdigest()],
+         (0, "file_checks_passed")),
+        ("no file checksums for a wrong-signer pair", installed, wrong_signer,
+         [], (1, "signer_mismatch")),
+        ("no file checksums for a missing baseline", root / "missing.apk", newer,
+         [], (2, "checksum_unavailable")),
+    ):
+        result = run([*checker, baseline, candidate, "--build-tools", build_tools,
+                      "--show-sha256", "--json", *options], root)
+        report = json.loads(result.stdout)
+        if (result.returncode, report.get("reason")) != expected or "apk_sha256" in report:
+            raise RuntimeError(f"{name}: unexpected comparison: {report}")
+        for field, apk in (("installed_apk_sha256", baseline), ("candidate_apk_sha256", candidate)):
+            if expected[0] == 0 and report.get(field) != hashlib.sha256(apk.read_bytes()).hexdigest():
+                raise RuntimeError(f"{name}: incorrect {field}")
+            if expected[0] != 0 and field in report:
+                raise RuntimeError(f"{name}: a failed comparison must not report {field}")
+        print(f"PASS: {name}")
     if fingerprints(root) != before:
         raise RuntimeError("The checker changed the generated APK files.")
-    print(f"All {len(cases) + 20} CLI cases passed; APK files unchanged.")
+    print(f"All {len(cases) + 24} CLI cases passed; APK files unchanged.")
 
 
 def main():

@@ -180,6 +180,8 @@ With `--json`, checks write one object to standard output with the keys `status`
 
 Add `--show-sha256` to `--inspect` to report the SHA-256 of the exact APK bytes the checker verified. It prints a separate file checksum in text mode, or adds a top-level `apk_sha256` field in JSON after a pass. The signing-certificate fingerprint is a different value. A reported checksum is not an independent trust source; if you already have a trusted checksum, use `--expected-sha256` to enforce it.
 
+In a two-APK comparison, `--show-sha256` reports the exact files that passed together. JSON adds `installed_apk_sha256` and `candidate_apk_sha256` only after a pass. Use the expected-checksum flags if you already have trusted digests. Both APKs are copied to temporary storage for this check; the originals are not modified.
+
 For example, when the candidate doesn’t match the supplied checksum, the checker exits `1` before inspecting either APK and prints:
 
 ```json
