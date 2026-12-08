@@ -71,6 +71,18 @@ class CheckerTests(unittest.TestCase):
             self.assertEqual((rc, report["reason"]), expected)
             self.assertEqual(report["candidate"]["target_sdk"], target)
 
+    def test_debuggable_policy_is_opt_in(self):
+        apk = check.Apk("org.example.app", 8, "a" * 64, debuggable=True)
+        for flag, expected in (([], (0, "file_checks_passed")),
+                               (["--reject-debuggable"], (1, "debuggable_apk"))):
+            with self.subTest(flag=flag), patch.object(check, "sdk_commands"), \
+                 patch.object(check, "inspect", side_effect=[self.current, apk]), \
+                 contextlib.redirect_stdout(io.StringIO()) as output:
+                rc = check.main(["old.apk", "new.apk", *flag, "--json"])
+            report = json.loads(output.getvalue())
+            self.assertEqual((rc, report["reason"]), expected)
+            self.assertEqual("debuggable" in report["candidate"], bool(flag))
+
     def test_native_abi_check_uses_standard_library_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
             apk = Path(tmp) / "native-fixture.apk"

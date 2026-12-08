@@ -56,13 +56,14 @@ def build_fixtures(root, aapt, signer, keytool, android_jar, *, demo=False):
             root,
         )
 
-    def build(name, version, alias=None, package="org.example.apkchecker", major="", split="", min_sdk=24, native_abi=None):
+    def build(name, version, alias=None, package="org.example.apkchecker", major="", split="", min_sdk=24, native_abi=None, debuggable=False):
+        debug = ' android:debuggable="true"' if debuggable else ''
         manifest = root / "AndroidManifest.xml"
         manifest.write_text(
             '<manifest xmlns:android="http://schemas.android.com/apk/res/android"'
             f' package="{package}" android:versionCode="{version}"{major}{split}>\n'
             f'  <uses-sdk android:minSdkVersion="{min_sdk}" android:targetSdkVersion="28"/>\n'
-            '  <application android:hasCode="false"/>\n'
+            f'  <application android:hasCode="false"{debug}/>\n'
             '</manifest>\n',
             encoding="utf-8",
         )
@@ -105,6 +106,7 @@ def build_fixtures(root, aapt, signer, keytool, android_jar, *, demo=False):
     split = build("split", 8, "first", split=' split="config.en"')
     tool([*signer, "verify", split], root)
     build("native-candidate", 8, "first", native_abi="arm64-v8a")
+    build("debuggable-candidate", 8, "first", debuggable=True)
     corrupt = root / "not-a-zip.apk"
     corrupt.write_bytes(b"synthetic unreadable APK fixture\n")
     return pairs + [
@@ -210,6 +212,12 @@ def exercise(root, build_tools, android_jar, *, checker, demo=False):
          ["--minimum-target-sdk", "28"]),
         ("candidate falls below target SDK floor", installed, newer, (1, "refused", "target_sdk_too_low"),
          ["--minimum-target-sdk", "29"]),
+        ("debuggable candidate is allowed without opt-in", installed, root / "debuggable-candidate.apk",
+         (0, "pass", "file_checks_passed"), []),
+        ("debuggable candidate refused under release policy", installed, root / "debuggable-candidate.apk",
+         (1, "refused", "debuggable_apk"), ["--reject-debuggable"]),
+        ("non-debuggable candidate meets release policy", installed, newer,
+         (0, "pass", "file_checks_passed"), ["--reject-debuggable"]),
         ("trusted signer using colon-separated fingerprint", installed, newer, (0, "pass", "file_checks_passed"),
          ["--expected-signer-sha256", grouped_fingerprint]),
         ("device API below new minimum", installed, newer, (1, "refused", "device_api_too_low"),
@@ -325,6 +333,8 @@ def exercise(root, build_tools, android_jar, *, checker, demo=False):
          ["--minimum-target-sdk", "27"], (0, "apk_inspected")),
         ("inspect target SDK below policy floor", newer,
          ["--minimum-target-sdk", "29"], (1, "target_sdk_too_low")),
+        ("inspect refuses debuggable app under release policy", root / "debuggable-candidate.apk",
+         ["--reject-debuggable"], (1, "debuggable_apk")),
         ("inspect API below minimum", newer, ["--device-api", "27"], (1, "device_api_too_low")),
         ("inspect incompatible ABI", root / "native-candidate.apk",
          ["--device-abi", "x86_64"], (1, "device_abi_mismatch")),
@@ -378,7 +388,7 @@ def exercise(root, build_tools, android_jar, *, checker, demo=False):
         print(f"PASS: {name}")
     if fingerprints(root) != before:
         raise RuntimeError("The checker changed the generated APK files.")
-    print(f"All {len(cases) + 26} CLI cases passed; APK files unchanged.")
+    print(f"All {len(cases) + 27} CLI cases passed; APK files unchanged.")
 
 
 def main():

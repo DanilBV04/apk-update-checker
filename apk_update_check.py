@@ -50,6 +50,7 @@ class Apk:
     min_sdk: int | None = None
     native_abis: tuple[str, ...] | None = None
     target_sdk: int | None = None
+    debuggable: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -272,7 +273,8 @@ def inspect_with_tools(path: Path, commands: tuple[list[str], list[str]], tool_t
     application_id, version = parse_badging(badging)
     certificate = parse_signer(run([*signer, "verify", "--print-certs", apk], "APK signature verifier", True))
     return Apk(application_id, version, certificate, parse_min_sdk(badging),
-               read_native_abis(path), parse_target_sdk(badging))
+               read_native_abis(path), parse_target_sdk(badging),
+               any(line.strip() == "application-debuggable" for line in badging.splitlines()))
 
 
 def compare(installed: Apk, candidate: Apk) -> Result:
@@ -380,7 +382,7 @@ def checksum_failure(error: ChecksumMismatch | ChecksumUnavailable, label: str) 
 
 def check_device_requirements(
     result: Result, device_api: int | None, device_abis: list[str] | None,
-    minimum_target_sdk: int | None = None,
+    minimum_target_sdk: int | None = None, reject_debuggable: bool = False,
 ) -> Result:
     apk = result.candidate
     if result.status != "pass" or apk is None:
@@ -400,6 +402,13 @@ def check_device_requirements(
             return replace(result, status="refused", reason="target_sdk_too_low",
                            message=f"The APK targets Android API {apk.target_sdk}; the required target is "
                                    f"API {minimum_target_sdk} or higher.")
+    if reject_debuggable:
+        if apk.debuggable is None:
+            return replace(result, status="unknown", reason="debuggable_unknown",
+                           message="Could not determine whether the APK is debuggable.")
+        if apk.debuggable:
+            return replace(result, status="refused", reason="debuggable_apk",
+                           message="The APK enables application debugging. Use a non-debuggable build.")
     if device_abis:
         if apk.native_abis is None:
             return replace(result, status="unknown", reason="native_abi_unknown",
@@ -421,6 +430,7 @@ def check_pair(
     *, tool_timeout: int = 60, expected_installed_sha256: str | None = None,
     expected_installed_version_code: int | None = None,
     show_sha256: bool = False, minimum_target_sdk: int | None = None,
+    reject_debuggable: bool = False,
 ) -> Result:
     before = after = None
     installed_digest = candidate_digest = None
@@ -462,7 +472,8 @@ def check_pair(
                 return Result("refused", "unexpected_version_code",
                               f"The candidate has version code {after.version_code}; "
                               f"the expected version code is {expected_version_code}.", before, after)
-            result = check_device_requirements(result, device_api, device_abis, minimum_target_sdk)
+            result = check_device_requirements(result, device_api, device_abis, minimum_target_sdk,
+                                               reject_debuggable)
             if result.status == "pass":
                 if show_sha256:
                     result = replace(result, installed_apk_sha256=installed_digest,
@@ -493,6 +504,7 @@ def inspect_single(
     expected_version_code: int | None = None, tool_timeout: int = 60,
     device_api: int | None = None, device_abis: list[str] | None = None,
     show_sha256: bool = False, minimum_target_sdk: int | None = None,
+    reject_debuggable: bool = False,
 ) -> Result:
     side = "APK"
     digest = None
@@ -534,7 +546,7 @@ def inspect_single(
     if expected_sha256 is not None:
         message = "APK SHA-256 matched. " + message
     result = Result("pass", "apk_inspected", message, candidate=apk)
-    outcome = check_device_requirements(result, device_api, device_abis, minimum_target_sdk)
+    outcome = check_device_requirements(result, device_api, device_abis, minimum_target_sdk, reject_debuggable)
     return replace(outcome, apk_sha256=digest) if show_sha256 and outcome.status == "pass" else outcome
 
 
@@ -570,6 +582,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="require this exact version code for the installed-build APK (comparison only)")
     p.add_argument("--minimum-target-sdk", type=api_level, metavar="LEVEL",
                    help="require the candidate or inspected APK to target at least this Android API level")
+    p.add_argument("--reject-debuggable", action="store_true",
+                   help="refuse an APK that enables application debugging (candidate or inspection)")
     p.add_argument("--device-abi", type=abi_name, action="append", metavar="ABI",
                    help="supply an ABI supported by the device (repeat to supply several)")
     p.add_argument("--tool-timeout", type=timeout_seconds, metavar="SECONDS",
@@ -602,6 +616,8 @@ def main(argv: list[str] | None = None) -> int:
             p.error("--check-setup does not take --device-abi")
         if args.minimum_target_sdk is not None:
             p.error("--check-setup does not take --minimum-target-sdk")
+        if args.reject_debuggable:
+            p.error("--check-setup does not take --reject-debuggable")
         outcome = check_setup(args.build_tools)
     elif args.inspect is not None:
         if args.installed is not None or args.candidate is not None:
@@ -612,7 +628,7 @@ def main(argv: list[str] | None = None) -> int:
             expected_signer_sha256=args.expected_signer_sha256,
             expected_version_code=args.expected_version_code, tool_timeout=args.tool_timeout or 60,
             device_api=args.device_api, device_abis=args.device_abi, show_sha256=args.show_sha256,
-            minimum_target_sdk=args.minimum_target_sdk,
+            minimum_target_sdk=args.minimum_target_sdk, reject_debuggable=args.reject_debuggable,
         )
     else:
         if args.installed is None or args.candidate is None:
@@ -624,16 +640,20 @@ def main(argv: list[str] | None = None) -> int:
                              tool_timeout=args.tool_timeout or 60,
                              expected_installed_sha256=args.expected_installed_sha256,
                              expected_installed_version_code=args.expected_installed_version_code,
-                             show_sha256=args.show_sha256, minimum_target_sdk=args.minimum_target_sdk)
+                             show_sha256=args.show_sha256, minimum_target_sdk=args.minimum_target_sdk,
+                             reject_debuggable=args.reject_debuggable)
     if args.json:
         report = asdict(outcome)
         for field in ("apk_sha256", "installed_apk_sha256", "candidate_apk_sha256"):
             if report[field] is None:
                 report.pop(field)
-        if args.minimum_target_sdk is None:
-            for side in ("installed", "candidate"):
-                if report[side] is not None:
-                    report[side].pop("target_sdk")
+        for side in ("installed", "candidate"):
+            if report[side] is None:
+                continue
+            if args.minimum_target_sdk is None:
+                report[side].pop("target_sdk")
+            if not args.reject_debuggable:
+                report[side].pop("debuggable")
         print(json.dumps(report, sort_keys=True))
     else:
         print(f"{outcome.status.upper()}: {outcome.message}")
