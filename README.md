@@ -173,7 +173,7 @@ This is a file check, not a test install. It can’t guarantee that your device 
 
 Provide one standalone `.apk` per version. If your download is an Android App Bundle (`.aab`) or an APK archive (`.apks`, `.apkm`, `.xapk`), ask the publisher for a standalone APK. Renaming the file or choosing one split from the archive won’t make it a standalone APK. If an individual APK declares a split or requires other splits, the checker exits `2` (`unsupported_split`); it does not decide whether a complete split installation would work.
 
-If the signer doesn’t match, stop. Don’t uninstall a working app to get around the mismatch, especially if it holds data you need.
+If the signer doesn’t match, stop. The plain-text result shows the verified certificate fingerprint for each APK so you can check which file you picked. Compare it with a fingerprint you already trust. Don’t uninstall a working app to get around the mismatch, especially if it holds data you need.
 
 ## Tests
 

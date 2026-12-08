@@ -548,6 +548,13 @@ def main(argv: list[str] | None = None) -> int:
         elif before and after:
             print(f"{before.application_id} ({before.version_code}) -> "
                   f"{after.application_id} ({after.version_code})")
+            if outcome.reason in {"signer_mismatch", "unexpected_signer"}:
+                print(f"Installed-build certificate SHA-256: {before.certificate_sha256}")
+                print(f"Candidate certificate SHA-256: {after.certificate_sha256}")
+        elif after and outcome.reason.startswith("unexpected_"):
+            print(f"Inspected: {after.application_id} (version code {after.version_code})")
+            if outcome.reason == "unexpected_signer":
+                print(f"Signing certificate SHA-256: {after.certificate_sha256}")
     return {"pass": 0, "refused": 1, "unknown": 2}[outcome.status]
 
 

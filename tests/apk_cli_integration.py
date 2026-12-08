@@ -276,9 +276,31 @@ def exercise(root, build_tools, android_jar, *, demo=False):
                 or report["candidate"]["version_code"] != 7):
             raise RuntimeError(f"{name}: unexpected inspection result: {report}")
         print(f"PASS: {name}")
+    for case_name, observed_apk, args, expected_reason in (
+        ("text comparison signer diagnostics", wrong_signer, [installed, wrong_signer], "comparison"),
+        ("text inspection signer diagnostics", signed,
+         ["--inspect", signed, "--expected-signer-sha256", "0" * 64], "single"),
+    ):
+        result = run([sys.executable, "-B", CHECKER, *args, "--build-tools", build_tools], root)
+        observed_cert = run([*signer, "verify", "--print-certs", observed_apk], root)
+        observed = re.search(r"Signer #1 certificate SHA-256 digest: ([a-fA-F0-9]{64})", observed_cert.stdout)
+        if observed_cert.returncode or observed is None:
+            raise RuntimeError(f"{case_name}: could not read the fixture certificate")
+        report = result.stdout.splitlines()
+        expected_lines = (
+            [f"Installed-build certificate SHA-256: {fingerprint[1].lower()}",
+             f"Candidate certificate SHA-256: {observed[1].lower()}"] if expected_reason == "comparison"
+            else ["Inspected: org.example.apkchecker (version code 7)",
+                  f"Signing certificate SHA-256: {observed[1].lower()}"]
+        )
+        if (result.returncode != 1 or not report or not report[0].startswith("REFUSED:")
+                or not all(line in report for line in expected_lines)
+                or str(root) in result.stdout):
+            raise RuntimeError(f"{case_name}: unexpected text result: {report}")
+        print(f"PASS: {case_name}")
     if fingerprints(root) != before:
         raise RuntimeError("The checker changed the generated APK files.")
-    print(f"All {len(cases) + 11} CLI cases passed; APK files unchanged.")
+    print(f"All {len(cases) + 13} CLI cases passed; APK files unchanged.")
 
 
 def main():
