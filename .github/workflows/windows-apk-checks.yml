@@ -1,4 +1,4 @@
-name: Windows real-APK checks
+name: Real-APK checks
 
 on:
   pull_request:
@@ -14,6 +14,7 @@ permissions:
 
 jobs:
   apk-integration:
+    name: Windows real-APK checks
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
@@ -34,3 +35,24 @@ jobs:
           $androidJar = Join-Path $env:ANDROID_HOME 'platforms/android-36/android.jar'
           python -B tests/apk_cli_integration.py --build-tools "$buildTools" --android-jar "$androidJar"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  linux-apk-integration:
+    name: Linux real-APK checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Test real APKs with the runner's Android SDK
+        shell: bash
+        run: |
+          : "${ANDROID_HOME:?Expected the preinstalled Android SDK}"
+          : "${JAVA_HOME_21_X64:?Expected the preinstalled JDK 21}"
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          python -B tests/apk_cli_integration.py \
+            --build-tools "$ANDROID_HOME/build-tools/36.0.0" \
+            --android-jar "$ANDROID_HOME/platforms/android-36/android.jar"
