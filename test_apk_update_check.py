@@ -179,7 +179,7 @@ class CheckerTests(unittest.TestCase):
         inspect.assert_called_once()
 
     def test_inspect_rejects_combined_modes_before_sdk_resolution(self):
-        for extra in (["installed.apk"], ["--check-setup"], ["--expected-package", "org.example.app"]):
+        for extra in (["installed.apk"], ["--check-setup"], ["--device-api", "28"]):
             with self.subTest(extra=extra), patch.object(check, "sdk_commands") as sdk, \
                  contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
                 check.main(["--inspect", "example.apk", *extra])
@@ -211,7 +211,7 @@ class CheckerTests(unittest.TestCase):
                 rc = check.main(["old.apk", "new.apk", "--expected-signer-sha256", fingerprint, "--json"])
             self.assertEqual((rc, json.loads(output.getvalue())["reason"]), (code, reason))
 
-    def test_expected_signer_is_only_for_comparisons_and_rejects_bad_digests(self):
+    def test_expected_signer_rejects_setup_and_bad_digests(self):
         for args in (
             ["old.apk", "new.apk", "--expected-signer-sha256", "z" * 64],
             ["--check-setup", "--expected-signer-sha256", "a" * 64],
