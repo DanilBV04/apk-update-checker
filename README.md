@@ -59,6 +59,19 @@ python apk_update_check.py installed.apk candidate.apk --expected-sha256 "$EXPEC
 
 Set `EXPECTED_SHA256` to the 64-character hex checksum (uppercase or lowercase). This is the checksum of the APK file, not its signing certificate. The checker hashes the candidate into a temporary local copy and checks that copy’s metadata and signature. The copy needs enough disk space for the APK and is deleted afterward. A mismatch returns `1` (`checksum_mismatch`); inability to copy or hash returns `2` (`checksum_unavailable`). A matching checksum is not a substitute for a trusted source or a signature check.
 
+If you also have a trusted checksum for the APK corresponding to the installed
+build, pin that file independently:
+
+```sh
+python apk_update_check.py installed.apk candidate.apk \
+  --expected-installed-sha256 "$INSTALLED_SHA256" --expected-sha256 "$CANDIDATE_SHA256"
+```
+
+The two pins identify exact files, not just versions. Both can be used
+independently, and when supplied, each APK is inspected from the copy that was
+hashed. Allow temporary disk space for both files if you use both pins. This
+does not read or confirm what is actually installed on your phone.
+
 ### Check that you picked the intended app
 
 Two APKs can match each other but still belong to the wrong app. If you know the intended Android application ID, require it explicitly:
