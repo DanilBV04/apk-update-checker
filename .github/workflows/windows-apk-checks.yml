@@ -35,6 +35,8 @@ jobs:
           $androidJar = Join-Path $env:ANDROID_HOME 'platforms/android-36/android.jar'
           python -B tests/apk_cli_integration.py --build-tools "$buildTools" --android-jar "$androidJar"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B tests/apk_cli_integration.py --build-tools "$buildTools" --android-jar "$androidJar" --demo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   linux-apk-integration:
     name: Linux real-APK checks
@@ -54,5 +56,8 @@ jobs:
           : "${JAVA_HOME_21_X64:?Expected the preinstalled JDK 21}"
           export JAVA_HOME="$JAVA_HOME_21_X64"
           python -B tests/apk_cli_integration.py \
+            --build-tools "$ANDROID_HOME/build-tools/36.0.0" \
+            --android-jar "$ANDROID_HOME/platforms/android-36/android.jar"
+          python -B tests/apk_cli_integration.py --demo \
             --build-tools "$ANDROID_HOME/build-tools/36.0.0" \
             --android-jar "$ANDROID_HOME/platforms/android-36/android.jar"

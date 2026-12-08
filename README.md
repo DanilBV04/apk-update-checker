@@ -219,7 +219,7 @@ Both demo cases matched expectations; APK files unchanged.
 
 The demo exits successfully when it observes both expected verdicts, including
 the refusal. It removes the APKs and keys when done and never installs anything.
-Omit `--demo` to run the full regression suite.
+Omit `--demo` to run the full regression suite. GitHub Actions runs both modes on Windows and Linux.
 
 ## Licence
 
