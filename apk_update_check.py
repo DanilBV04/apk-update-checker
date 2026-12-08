@@ -393,7 +393,11 @@ def check_pair(
         return Result("unknown", "cannot_inspect", f"{side}: {detail}", before, after)
 
 
-def inspect_single(path: Path, build_tools: Path | None, expected_sha256: str | None = None) -> Result:
+def inspect_single(
+    path: Path, build_tools: Path | None, expected_sha256: str | None = None, *,
+    expected_application_id: str | None = None, expected_signer_sha256: str | None = None,
+    expected_version_code: int | None = None,
+) -> Result:
     side = "APK"
     try:
         require_apk_extension(path)
@@ -419,6 +423,16 @@ def inspect_single(path: Path, build_tools: Path | None, expected_sha256: str | 
     except (InspectionError, OSError) as exc:
         detail = str(exc) if isinstance(exc, InspectionError) else "Cannot access a local input."
         return Result("unknown", "cannot_inspect", f"{side}: {detail}")
+    if expected_application_id is not None and apk.application_id != expected_application_id:
+        return Result("refused", "unexpected_application_id",
+                      "The APK does not match the expected Android application ID.", candidate=apk)
+    if expected_signer_sha256 is not None and apk.certificate_sha256 != expected_signer_sha256:
+        return Result("refused", "unexpected_signer",
+                      "The APK does not match the expected signing certificate.", candidate=apk)
+    if expected_version_code is not None and apk.version_code != expected_version_code:
+        return Result("refused", "unexpected_version_code",
+                      f"The APK has version code {apk.version_code}; expected {expected_version_code}.",
+                      candidate=apk)
     message = "APK signature verified. No update comparison was made."
     if expected_sha256 is not None:
         message = "APK SHA-256 matched. " + message
@@ -436,13 +450,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--expected-sha256", type=expected_digest, metavar="HEX",
                    help="trusted SHA-256 checksum for the candidate or inspected APK (64 hexadecimal characters)")
     p.add_argument("--expected-package", type=expected_package, metavar="APPLICATION_ID",
-                   help="require both APKs to have this Android application ID")
+                   help="require each APK to have this Android application ID")
     p.add_argument("--expected-signer-sha256", type=expected_signer_fingerprint, metavar="FINGERPRINT",
-                   help="require both verified signers to match a trusted certificate SHA-256 fingerprint")
+                   help="require each verified signer to match a trusted certificate SHA-256 fingerprint")
     p.add_argument("--device-api", type=api_level, metavar="LEVEL",
                    help="require the candidate minimum Android API level to fit this device API")
     p.add_argument("--expected-version-code", type=standard_version_code, metavar="CODE",
-                   help="require this exact candidate version code in addition to it being newer")
+                   help="require this exact version code for the candidate or inspected APK")
     p.add_argument("--device-abi", type=abi_name, action="append", metavar="ABI",
                    help="supply an ABI supported by the device (repeat to supply several)")
     p.add_argument("--json", action="store_true", help="machine-readable result")
@@ -467,15 +481,16 @@ def main(argv: list[str] | None = None) -> int:
     elif args.inspect is not None:
         if args.installed is not None or args.candidate is not None:
             p.error("--inspect does not take positional APK arguments")
-        if any(x is not None for x in (args.expected_package, args.expected_signer_sha256)):
-            p.error("--inspect does not take --expected-package or --expected-signer-sha256")
         if args.device_api is not None:
             p.error("--inspect does not take --device-api")
-        if args.expected_version_code is not None:
-            p.error("--inspect does not take --expected-version-code")
         if args.device_abi:
             p.error("--inspect does not take --device-abi")
-        outcome = inspect_single(args.inspect, args.build_tools, args.expected_sha256)
+        outcome = inspect_single(
+            args.inspect, args.build_tools, args.expected_sha256,
+            expected_application_id=args.expected_package,
+            expected_signer_sha256=args.expected_signer_sha256,
+            expected_version_code=args.expected_version_code,
+        )
     else:
         if args.installed is None or args.candidate is None:
             p.error("provide both installed and candidate APKs, or use --check-setup")

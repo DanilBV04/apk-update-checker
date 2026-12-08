@@ -89,6 +89,19 @@ python apk_update_check.py --inspect installed.apk
 
 Add `--json` for the same metadata in the `candidate` field, with `installed` set to `null`. A successful inspection does not establish that the APK is trusted or that an update will work. Compare two APKs for an update verdict. You can also combine `--inspect installed.apk` with `--expected-sha256 HEX` to check a single download against a trusted checksum without needing an older APK. The inspected copy must still pass signature verification.
 
+If you only have the release APK, you can also check it against a known app ID,
+verified signing certificate, and exact build number:
+
+```sh
+python apk_update_check.py --inspect release.apk --expected-package org.example.app \
+  --expected-signer-sha256 "$TRUSTED_CERT_SHA256" --expected-version-code 42 --json
+```
+
+Each expectation is optional. Get the values from your release configuration
+or another trusted source, not from the file being checked. A mismatch returns
+exit 1 with the corresponding `unexpected_*` reason; a pass is still
+`apk_inspected`, never an update verdict.
+
 ### Require the intended build number
 
 In a release script, add `--expected-version-code 42` to check that the candidate is exactly build 42, not just any newer build. This uses Android’s integer `versionCode`, not the displayed version name. If a candidate otherwise passes but has a different build number, the checker refuses it (`unexpected_version_code`). An exact match still has to be newer than the installed build.

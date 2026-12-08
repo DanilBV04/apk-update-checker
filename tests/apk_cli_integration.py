@@ -251,9 +251,25 @@ def exercise(root, build_tools, android_jar, *, demo=False):
         if observed != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {observed}: {report}")
         print(f"PASS: {name}")
+    for name, package, cert, version, expected in (
+        ("inspect release metadata", "org.example.apkchecker", fingerprint[1], "7", (0, "apk_inspected")),
+        ("inspect wrong package", "org.example.other", fingerprint[1], "7", (1, "unexpected_application_id")),
+        ("inspect wrong signer", "org.example.apkchecker", "0" * 64, "7", (1, "unexpected_signer")),
+        ("inspect wrong version", "org.example.apkchecker", fingerprint[1], "8", (1, "unexpected_version_code")),
+    ):
+        result = run([sys.executable, "-B", CHECKER, "--inspect", signed,
+                      "--expected-package", package, "--expected-signer-sha256", cert,
+                      "--expected-version-code", version, "--expected-sha256",
+                      hashlib.sha256(signed.read_bytes()).hexdigest(),
+                      "--build-tools", build_tools, "--json"], root)
+        report = json.loads(result.stdout)
+        if ((result.returncode, report["reason"]) != expected or report["installed"] is not None
+                or report["candidate"]["version_code"] != 7):
+            raise RuntimeError(f"{name}: unexpected inspection result: {report}")
+        print(f"PASS: {name}")
     if fingerprints(root) != before:
         raise RuntimeError("The checker changed the generated APK files.")
-    print(f"All {len(cases) + 7} CLI cases passed; APK files unchanged.")
+    print(f"All {len(cases) + 11} CLI cases passed; APK files unchanged.")
 
 
 def main():
