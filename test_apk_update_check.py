@@ -18,6 +18,14 @@ class CheckerTests(unittest.TestCase):
     current = check.Apk("org.example.app", 7, "a" * 64)
     same_signer = check.Apk("org.example.app", 8, "a" * 64)
 
+    def test_version_reports_build_without_android_tools(self):
+        with patch.object(check, "sdk_commands") as sdk, contextlib.redirect_stdout(io.StringIO()) as output:
+            with self.assertRaises(SystemExit) as caught:
+                check.main(["--version"])
+        self.assertEqual(caught.exception.code, 0)
+        self.assertEqual(output.getvalue().strip(), check.VERSION)
+        sdk.assert_not_called()
+
     def test_package_and_version(self):
         self.assertEqual(check.parse_badging("package: name='org.example.app' versionCode='7' versionName='1'"),
                          ("org.example.app", 7))

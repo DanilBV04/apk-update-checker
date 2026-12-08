@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "apk-update-checker"
-version = "0.1.0.dev0"
+dynamic = ["version"]
 description = "Check whether two local Android APKs are candidates for an in-place update."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -20,3 +20,6 @@ apk-update-check = "apk_update_check:main"
 
 [tool.setuptools]
 py-modules = ["apk_update_check"]
+
+[tool.setuptools.dynamic]
+version = {attr = "apk_update_check.VERSION"}

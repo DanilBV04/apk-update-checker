@@ -162,7 +162,7 @@ the device can actually install or run the app.
 
 ### Optional: install the command from source
 
-From a checkout, run `python -m pip install .` in an activated virtual environment, then use `apk-update-check` instead of `python apk_update_check.py`. For example, `apk-update-check --check-setup` checks your Java and Build Tools. The command still needs those tools installed separately. This installs the checked-out source; there is no package-index release.
+From a checkout, run `python -m pip install .` in an activated virtual environment, then use `apk-update-check` instead of `python apk_update_check.py`. For example, `apk-update-check --check-setup` checks your Java and Build Tools. The command still needs those tools installed separately. This installs the checked-out source; there is no package-index release. Run `apk-update-check --version` (or `python apk_update_check.py --version`) to see its version without Android tools. This is the checker version, not an APK version or Git commit.
 
 ## Using JSON in scripts
 
