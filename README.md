@@ -149,6 +149,15 @@ python apk_update_check.py installed.apk candidate.apk --device-abi arm64-v8a --
 
 This checks the [standard APK native library locations](https://developer.android.com/ndk/guides/abis#native-code-in-app-packages) only. If the candidate has libraries there but none match a supplied ABI, the checker refuses it (`device_abi_mismatch`). An APK without standard packaged libraries isn’t refused by this check. This does not validate library contents, nonstandard loaders, or general device compatibility.
 
+You can use both options with a single APK, without an installed-build file:
+
+```sh
+python apk_update_check.py --inspect release.apk --device-api 34 --device-abi arm64-v8a
+```
+
+A pass is still inspection only. It checks these two requirements, not whether
+the device can actually install or run the app.
+
 ## Using JSON in scripts
 
 Use the exit code to decide whether to proceed. Use the JSON `reason`, not the human-readable `message`, to explain why. Treat anything other than a successful APK comparison as a stop: `setup_ready` checks the tools, and `apk_inspected` checks only one APK.

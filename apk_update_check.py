@@ -351,6 +351,29 @@ def checksum_failure(error: ChecksumMismatch | ChecksumUnavailable, label: str) 
                   f"Could not copy and hash the {label}. Check file access and temporary disk space.")
 
 
+def check_device_requirements(
+    result: Result, device_api: int | None, device_abis: list[str] | None,
+) -> Result:
+    apk = result.candidate
+    if result.status != "pass" or apk is None:
+        return result
+    if device_api is not None:
+        if apk.min_sdk is None:
+            return replace(result, status="unknown", reason="minimum_sdk_unknown",
+                           message="Could not determine a numeric minimum Android API level.")
+        if apk.min_sdk > device_api:
+            return replace(result, status="refused", reason="device_api_too_low",
+                           message=f"The APK needs Android API {apk.min_sdk}; the supplied device API is {device_api}.")
+    if device_abis:
+        if apk.native_abis is None:
+            return replace(result, status="unknown", reason="native_abi_unknown",
+                           message="Could not determine the APK’s packaged native ABIs.")
+        if apk.native_abis and set(apk.native_abis).isdisjoint(device_abis):
+            return replace(result, status="refused", reason="device_abi_mismatch",
+                           message="The APK’s packaged native libraries do not match a supplied device ABI.")
+    return result
+
+
 def check_pair(
     installed: Path, candidate: Path, build_tools: Path | None,
     expected_sha256: str | None = None,
@@ -395,22 +418,7 @@ def check_pair(
                 return Result("refused", "unexpected_version_code",
                               f"The candidate has version code {after.version_code}; "
                               f"the expected version code is {expected_version_code}.", before, after)
-            if result.status == "pass" and device_api is not None:
-                if after.min_sdk is None:
-                    return Result("unknown", "minimum_sdk_unknown",
-                                  "Could not determine a numeric minimum Android API level.", before, after)
-                if after.min_sdk > device_api:
-                    return Result("refused", "device_api_too_low",
-                                  f"The candidate needs Android API {after.min_sdk}; "
-                                  f"the supplied device API is {device_api}.", before, after)
-            if result.status == "pass" and device_abis:
-                if after.native_abis is None:
-                    return Result("unknown", "native_abi_unknown",
-                                  "Could not determine the APK’s packaged native ABIs.", before, after)
-                if after.native_abis and set(after.native_abis).isdisjoint(device_abis):
-                    return Result("refused", "device_abi_mismatch",
-                                  "The APK’s packaged native libraries do not match a supplied device ABI.",
-                                  before, after)
+            result = check_device_requirements(result, device_api, device_abis)
             if result.status == "pass":
                 if expected_installed_sha256 is not None:
                     result = replace(result, message="Installed APK SHA-256 matched. " + result.message)
@@ -436,6 +444,7 @@ def inspect_single(
     path: Path, build_tools: Path | None, expected_sha256: str | None = None, *,
     expected_application_id: str | None = None, expected_signer_sha256: str | None = None,
     expected_version_code: int | None = None, tool_timeout: int = 60,
+    device_api: int | None = None, device_abis: list[str] | None = None,
 ) -> Result:
     side = "APK"
     try:
@@ -475,7 +484,8 @@ def inspect_single(
     message = "APK signature verified. No update comparison was made."
     if expected_sha256 is not None:
         message = "APK SHA-256 matched. " + message
-    return Result("pass", "apk_inspected", message, candidate=apk)
+    result = Result("pass", "apk_inspected", message, candidate=apk)
+    return check_device_requirements(result, device_api, device_abis)
 
 
 def timeout_seconds(value: str) -> int:
@@ -501,7 +511,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--expected-signer-sha256", type=expected_signer_fingerprint, metavar="FINGERPRINT",
                    help="require each verified signer to match a trusted certificate SHA-256 fingerprint")
     p.add_argument("--device-api", type=api_level, metavar="LEVEL",
-                   help="require the candidate minimum Android API level to fit this device API")
+                   help="check the candidate or inspected APK against this Android API level")
     p.add_argument("--expected-version-code", type=standard_version_code, metavar="CODE",
                    help="require this exact version code for the candidate or inspected APK")
     p.add_argument("--device-abi", type=abi_name, action="append", metavar="ABI",
@@ -534,15 +544,12 @@ def main(argv: list[str] | None = None) -> int:
     elif args.inspect is not None:
         if args.installed is not None or args.candidate is not None:
             p.error("--inspect does not take positional APK arguments")
-        if args.device_api is not None:
-            p.error("--inspect does not take --device-api")
-        if args.device_abi:
-            p.error("--inspect does not take --device-abi")
         outcome = inspect_single(
             args.inspect, args.build_tools, args.expected_sha256,
             expected_application_id=args.expected_package,
             expected_signer_sha256=args.expected_signer_sha256,
             expected_version_code=args.expected_version_code, tool_timeout=args.tool_timeout or 60,
+            device_api=args.device_api, device_abis=args.device_abi,
         )
     else:
         if args.installed is None or args.candidate is None:

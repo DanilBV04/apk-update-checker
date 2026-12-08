@@ -226,7 +226,7 @@ class CheckerTests(unittest.TestCase):
         inspect.assert_called_once()
 
     def test_inspect_rejects_combined_modes_before_sdk_resolution(self):
-        for extra in (["installed.apk"], ["--check-setup"], ["--device-api", "28"]):
+        for extra in (["installed.apk"], ["--check-setup"]):
             with self.subTest(extra=extra), patch.object(check, "sdk_commands") as sdk, \
                  contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
                 check.main(["--inspect", "example.apk", *extra])
