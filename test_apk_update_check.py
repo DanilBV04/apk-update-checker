@@ -116,6 +116,28 @@ class CheckerTests(unittest.TestCase):
                 self.assertEqual(check.compare(self.current, apk).reason, reason)
         self.assertEqual(check.compare(self.current, self.same_signer).status, "pass")
 
+    def test_portable_path_stages_identical_bytes_and_removes_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "Café example.APK"
+            source.write_bytes(b"fixture")
+            copies = []
+
+            def verify_copy(path, commands, timeout, *, cwd):
+                self.assertEqual(path.name, "input.apk")
+                self.assertEqual(cwd, path.parent)
+                self.assertEqual(path.read_bytes(), source.read_bytes())
+                self.assertEqual(timeout, 60)
+                copies.append(path)
+                return self.current
+
+            with patch.object(check, "needs_portable_apk_path", return_value=True), \
+                 patch.object(check, "inspect_with_tools", side_effect=verify_copy):
+                self.assertEqual(check.inspect(source, (["aapt"], ["signer"])), self.current)
+
+            self.assertEqual(source.read_bytes(), b"fixture")
+            self.assertEqual(len(copies), 1)
+            self.assertFalse(copies[0].exists())
+
     def test_tool_timeout_override_reaches_both_cli_modes(self):
         for arguments in (["--inspect", "fixture.apk"], ["fixture.apk", "candidate.apk"]):
             with self.subTest(arguments=arguments), tempfile.TemporaryDirectory() as tmp, \
