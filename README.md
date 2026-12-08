@@ -47,7 +47,7 @@ To check that the tools actually start before choosing APKs, run:
 python apk_update_check.py --check-setup
 ```
 
-This runs the version commands for `aapt` and `apksigner`. It accepts `--build-tools` and `--json`, but no APK arguments. It exits `0` if both tools run and `2` if they can’t. A pass here confirms only that the tools start, not that any APK was checked.
+This runs the version commands for `aapt` and `apksigner`. It accepts `--build-tools` and `--json`, but no APK arguments. It exits `0` if both tools run and `2` if they can’t. The message shows the numeric Build Tools folder name and tool versions when recognised, without printing local paths. A pass confirms only that the tools start, not that any APK was checked.
 
 ### Check the download against a trusted checksum
 

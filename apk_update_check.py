@@ -248,16 +248,28 @@ def check_setup(build_tools: Path | None) -> Result:
     except (InspectionError, OSError) as exc:
         detail = str(exc) if isinstance(exc, InspectionError) else "Cannot access the Android SDK or Java."
         return Result("unknown", "setup_unavailable", f"SDK setup: {detail}")
-    for label, command in (("aapt", [*aapt, "version"]),
-                           ("apksigner (Java)", [*signer, "version"])):
+    versions = []
+    for label, command, version_line in (
+        ("aapt", [*aapt, "version"], r"Android Asset Packaging Tool, v([0-9.]{1,16}(?:-[0-9]{1,16})?)"),
+        ("apksigner (Java)", [*signer, "version"], r"([0-9]+(?:\.[0-9]+){1,4})"),
+    ):
         try:
-            completed = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                       timeout=15, check=False)
+            completed = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                       encoding="utf-8", errors="replace", timeout=15, check=False)
         except (OSError, subprocess.TimeoutExpired):
             return Result("unknown", "setup_unavailable", f"{label} could not run to completion.")
         if completed.returncode:
             return Result("unknown", "setup_unavailable", f"{label} could not report its version.")
-    return Result("pass", "setup_ready", "aapt and apksigner can run. No APK was checked.")
+        for line in (completed.stdout or "").splitlines():
+            match = re.fullmatch(version_line, line.strip()) if len(line) <= 64 else None
+            if match:
+                versions.append(f"{label.split()[0]} {match[1]}")
+                break
+    folder = Path(aapt[0]).parent.name
+    if len(folder) <= 24 and SDK_VERSION.fullmatch(folder):
+        versions.insert(0, f"Build Tools folder {folder}")
+    details = f" ({'; '.join(versions)})" if versions else ""
+    return Result("pass", "setup_ready", f"aapt and apksigner can run{details}. No APK was checked.")
 
 
 def expected_digest(value: str) -> str:

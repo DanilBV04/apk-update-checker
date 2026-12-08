@@ -352,15 +352,19 @@ class CheckerTests(unittest.TestCase):
                 self.assertNotIn("fixture", result["message"])
 
     def test_check_setup_probes_both_tools_without_inspecting_apks(self):
-        tools = (["/private/aapt"], ["/private/java", "-jar", "/private/apksigner.jar"])
+        tools = (["/private/36.0.0/aapt"], ["/private/java", "-jar", "/private/apksigner.jar"])
         with patch.object(check, "sdk_commands", return_value=tools) as sdk, \
              patch.object(check.subprocess, "run") as run, patch.object(check, "inspect") as inspect, \
              contextlib.redirect_stdout(io.StringIO()) as output:
-            run.return_value.returncode = 0
+            run.side_effect = [
+                subprocess.CompletedProcess([], 0, "Android Asset Packaging Tool, v0.2-13193326\n/private/ignored"),
+                subprocess.CompletedProcess([], 0, "0.9\n"),
+            ]
             rc = check.main(["--check-setup", "--build-tools", "tool directory", "--json"])
         sdk.assert_called_once_with(Path("tool directory"))
         inspect.assert_not_called()
-        flags = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "timeout": 15, "check": False}
+        flags = {"stdout": subprocess.PIPE, "stderr": subprocess.DEVNULL, "encoding": "utf-8",
+                 "errors": "replace", "timeout": 15, "check": False}
         self.assertEqual(run.call_args_list,
                          [call([*tools[0], "version"], **flags), call([*tools[1], "version"], **flags)])
         result = json.loads(output.getvalue())
@@ -368,6 +372,16 @@ class CheckerTests(unittest.TestCase):
         self.assertIsNone(result["installed"])
         self.assertIsNone(result["candidate"])
         self.assertNotIn("/private/", output.getvalue())
+        self.assertIn("Build Tools folder 36.0.0; aapt 0.2-13193326; apksigner 0.9", result["message"])
+
+    def test_check_setup_ignores_unknown_version_output(self):
+        tools = (["/local/private custom SDK/aapt"], ["java", "-jar", "apksigner.jar"])
+        with patch.object(check, "sdk_commands", return_value=tools), \
+             patch.object(check.subprocess, "run", return_value=subprocess.CompletedProcess(
+                 [], 0, "unparsed output from /local/private custom SDK")):
+            result = check.check_setup(None)
+        self.assertEqual(result.reason, "setup_ready")
+        self.assertEqual(result.message, "aapt and apksigner can run. No APK was checked.")
 
     def test_check_setup_reports_a_tool_failure_without_raw_output(self):
         tools = (["aapt"], ["java", "-jar", "apksigner.jar"])
