@@ -53,6 +53,24 @@ class CheckerTests(unittest.TestCase):
         self.assertIsNone(check.parse_min_sdk("sdkVersion:'Preview'"))
         self.assertIsNone(check.parse_min_sdk("sdkVersion:'26'\nsdkVersion:'28'"))
 
+    def test_target_sdk_parser_and_required_floor(self):
+        self.assertEqual(check.parse_target_sdk("targetSdkVersion:'28'"), 28)
+        for badging in ("", "targetSdkVersion:'Preview'", "targetSdkVersion:'0'",
+                        "targetSdkVersion:'26'\ntargetSdkVersion:'28'"):
+            with self.subTest(badging=badging):
+                self.assertIsNone(check.parse_target_sdk(badging))
+        for target, expected in ((28, (0, "file_checks_passed")),
+                                 (27, (1, "target_sdk_too_low")),
+                                 (None, (2, "target_sdk_unknown"))):
+            apk = check.Apk("org.example.app", 8, "a" * 64, 24, (), target)
+            with self.subTest(target=target), patch.object(check, "sdk_commands"), \
+                 patch.object(check, "inspect", side_effect=[self.current, apk]), \
+                 contextlib.redirect_stdout(io.StringIO()) as output:
+                rc = check.main(["old.apk", "new.apk", "--minimum-target-sdk", "28", "--json"])
+            report = json.loads(output.getvalue())
+            self.assertEqual((rc, report["reason"]), expected)
+            self.assertEqual(report["candidate"]["target_sdk"], target)
+
     def test_native_abi_check_uses_standard_library_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
             apk = Path(tmp) / "native-fixture.apk"
