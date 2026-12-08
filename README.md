@@ -176,6 +176,8 @@ Use the exit code to decide whether to proceed. Use the JSON `reason`, not the h
 
 With `--json`, checks write one object to standard output with the keys `status`, `reason`, `message`, `installed`, and `candidate`. Each inspected APK is represented by an object with `application_id`, `version_code` (an integer), `certificate_sha256` (a lowercase hex string), `min_sdk` (an integer or `null` if unknown), and `native_abis` (a sorted list of the standard packaged ABI names). An APK that wasn’t successfully inspected is represented by `null`, even if the other APK was inspected. Both fields are `null` in setup mode.
 
+Add `--show-sha256` to `--inspect` to report the SHA-256 of the exact APK bytes the checker verified. It prints a separate file checksum in text mode, or adds a top-level `apk_sha256` field in JSON after a pass. The signing-certificate fingerprint is a different value. A reported checksum is not an independent trust source; if you already have a trusted checksum, use `--expected-sha256` to enforce it.
+
 For example, when the candidate doesn’t match the supplied checksum, the checker exits `1` before inspecting either APK and prints:
 
 ```json

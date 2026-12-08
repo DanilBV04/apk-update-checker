@@ -325,9 +325,25 @@ def exercise(root, build_tools, android_jar, *, checker, demo=False):
                 or report["candidate"]["version_code"] != 8):
             raise RuntimeError(f"{name}: unexpected inspection result: {report}")
         print(f"PASS: {name}")
+    for name, apk, options, expected in (
+        ("report verified APK digest", newer, [], (0, "apk_inspected")),
+        ("no digest reported for unsigned APK", root / "unsigned.apk", [], (1, "invalid_signature")),
+        ("wrong expected digest remains a refusal", newer, ["--expected-sha256", "0" * 64], (1, "checksum_mismatch")),
+    ):
+        result = run([*checker, "--inspect", apk, "--build-tools", build_tools,
+                      "--show-sha256", "--json", *options], root)
+        report = json.loads(result.stdout)
+        if (result.returncode, report.get("reason")) != expected:
+            raise RuntimeError(f"{name}: unexpected verdict: {report}")
+        if expected[0] == 0:
+            if report.get("apk_sha256") != hashlib.sha256(apk.read_bytes()).hexdigest():
+                raise RuntimeError(f"{name}: incorrect file checksum")
+        elif "apk_sha256" in report:
+            raise RuntimeError(f"{name}: a refusal must not report a checksum")
+        print(f"PASS: {name}")
     if fingerprints(root) != before:
         raise RuntimeError("The checker changed the generated APK files.")
-    print(f"All {len(cases) + 17} CLI cases passed; APK files unchanged.")
+    print(f"All {len(cases) + 20} CLI cases passed; APK files unchanged.")
 
 
 def main():
