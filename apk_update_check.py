@@ -339,7 +339,7 @@ def check_pair(
     device_api: int | None = None,
     expected_version_code: int | None = None,
     device_abis: list[str] | None = None,
-    *, tool_timeout: int = 60,
+    *, tool_timeout: int = 60, expected_installed_sha256: str | None = None,
 ) -> Result:
     before = after = None
     try:
@@ -350,6 +350,9 @@ def check_pair(
         with ExitStack() as cleanup:
             if expected_sha256 is not None:
                 candidate = checked_copy(candidate, expected_sha256, cleanup)
+            if expected_installed_sha256 is not None:
+                side = "Installed APK"
+                installed = checked_copy(installed, expected_installed_sha256, cleanup)
             side = "SDK setup"
             commands = sdk_commands(build_tools)
             side = "Installed APK"
@@ -388,11 +391,14 @@ def check_pair(
                     return Result("refused", "device_abi_mismatch",
                                   "The APK’s packaged native libraries do not match a supplied device ABI.",
                                   before, after)
-            if result.status == "pass" and expected_sha256 is not None:
-                return replace(result, message="Candidate SHA-256 matched. " + result.message)
+            if result.status == "pass":
+                if expected_installed_sha256 is not None:
+                    result = replace(result, message="Installed APK SHA-256 matched. " + result.message)
+                if expected_sha256 is not None:
+                    result = replace(result, message="Candidate SHA-256 matched. " + result.message)
             return result
     except (ChecksumMismatch, ChecksumUnavailable) as exc:
-        return checksum_failure(exc, "candidate APK")
+        return checksum_failure(exc, "installed APK" if side == "Installed APK" else "candidate APK")
     except ToolTimeout as exc:
         return Result("unknown", "tool_timeout", f"{side}: {exc}", before, after)
     except UnsupportedSplit as exc:
@@ -468,6 +474,8 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--inspect", type=Path, metavar="APK", help="inspect a single APK without comparing an update")
     p.add_argument("--expected-sha256", type=expected_digest, metavar="HEX",
                    help="trusted SHA-256 checksum for the candidate or inspected APK (64 hexadecimal characters)")
+    p.add_argument("--expected-installed-sha256", type=expected_digest, metavar="HEX",
+                   help="trusted SHA-256 checksum for the installed-build APK (comparison only)")
     p.add_argument("--expected-package", type=expected_package, metavar="APPLICATION_ID",
                    help="require each APK to have this Android application ID")
     p.add_argument("--expected-signer-sha256", type=expected_signer_fingerprint, metavar="FINGERPRINT",
@@ -483,6 +491,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true", help="machine-readable result")
     p.add_argument("--version", action="version", version=VERSION)
     args = p.parse_args(argv)
+    if args.expected_installed_sha256 is not None and (args.check_setup or args.inspect is not None):
+        p.error("--expected-installed-sha256 is only for comparing two APKs")
     if args.check_setup:
         if args.tool_timeout is not None:
             p.error("--check-setup does not take --tool-timeout")
@@ -521,7 +531,8 @@ def main(argv: list[str] | None = None) -> int:
                              args.expected_sha256, args.expected_package,
                              args.expected_signer_sha256, args.device_api,
                              expected_version_code=args.expected_version_code, device_abis=args.device_abi,
-                             tool_timeout=args.tool_timeout or 60)
+                             tool_timeout=args.tool_timeout or 60,
+                             expected_installed_sha256=args.expected_installed_sha256)
     if args.json:
         print(json.dumps(asdict(outcome), sort_keys=True))
     else:

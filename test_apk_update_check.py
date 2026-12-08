@@ -422,6 +422,26 @@ class CheckerTests(unittest.TestCase):
             self.assertIn(label, result["message"])
             self.assertNotIn("sensitive path", output.getvalue())
 
+    def test_installed_checksum_refusal_identifies_file_before_sdk_lookup(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(check, "sdk_commands") as sdk, \
+             contextlib.redirect_stdout(io.StringIO()) as output:
+            path = Path(tmp) / "old.apk"
+            path.write_bytes(b"disposable installed version")
+            rc = check.main([str(path), "new.apk", "--expected-installed-sha256", "0" * 64, "--json"])
+        self.assertEqual(rc, 1)
+        report = json.loads(output.getvalue())
+        self.assertEqual(report["reason"], "checksum_mismatch")
+        self.assertIn("installed APK", report["message"])
+        self.assertIsNone(report["installed"])
+        sdk.assert_not_called()
+
+    def test_installed_checksum_only_applies_to_comparison(self):
+        for args in (["--inspect", "single.apk"], ["--check-setup"]):
+            with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()), \
+                 self.assertRaises(SystemExit) as error:
+                check.main([*args, "--expected-installed-sha256", "0" * 64])
+            self.assertEqual(error.exception.code, 2)
+
     def test_checksum_match_inspects_the_verified_copy_and_removes_it(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "candidate.apk"
