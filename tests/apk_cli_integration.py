@@ -127,7 +127,8 @@ def build_fixtures(root, aapt, signer, keytool, android_jar, *, demo=False):
 
 
 def fingerprints(root):
-    return {p.name: hashlib.sha256(p.read_bytes()).digest() for p in root.glob("*.apk")}
+    return {p.name: hashlib.sha256(p.read_bytes()).digest() for p in root.iterdir()
+            if p.is_file() and p.suffix.lower() == ".apk"}
 
 
 def compare(root, build_tools, name, installed, candidate, expected, options):
@@ -177,7 +178,17 @@ def exercise(root, build_tools, android_jar, *, demo=False):
     if fingerprint is None:
         raise RuntimeError("Could not read the disposable fixture certificate fingerprint")
     grouped_fingerprint = ":".join(fingerprint[1][i:i + 2] for i in range(0, 64, 2)).upper()
+    # A downloaded APK may have spaces, accented letters, and an uppercase suffix.
+    named_installed = root / "Café installed 7.apk"
+    named_candidate = root / "Café candidate 8.APK"
+    shutil.copyfile(installed, named_installed)
+    shutil.copyfile(newer, named_candidate)
     cases += [
+        ("compare APKs with spaces and accents", named_installed, named_candidate,
+         (0, "pass", "file_checks_passed"), []),
+        ("verify checksum with spaces and accents", named_installed, named_candidate,
+         (0, "pass", "file_checks_passed"),
+         ["--expected-sha256", hashlib.sha256(named_candidate.read_bytes()).hexdigest()]),
         ("comparison with a custom tool timeout", installed, newer, (0, "pass", "file_checks_passed"),
          ["--tool-timeout", "120"]),
         ("matching native device ABI", installed, root / "native-candidate.apk", (0, "pass", "file_checks_passed"),

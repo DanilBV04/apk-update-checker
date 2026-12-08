@@ -26,6 +26,12 @@ You’ll need Python 3.10 or newer, Java, and Android SDK Build Tools (`aapt` an
 python apk_update_check.py installed.apk candidate.apk
 ```
 
+If either filename has spaces, quote the whole path. For example:
+
+```sh
+python apk_update_check.py "Café installed 7.apk" "Café candidate 8.APK"
+```
+
 If the tools aren’t found, open Android Studio’s [SDK Manager](https://developer.android.com/studio/intro/update#sdk-manager), install **Android SDK Build-Tools** in the **SDK Tools** tab, and note the **Android SDK Location**. Build-Tools is separate from Platform-Tools (`adb`); the checker doesn’t need `adb` or an emulator.
 
 Set `ANDROID_HOME` to that SDK location, or pass `--build-tools` the **versioned folder** inside it. If you have the default Windows SDK location, this PowerShell command selects the SDK root for the current terminal and lets the checker find an installed Build-Tools version:
