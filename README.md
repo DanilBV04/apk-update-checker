@@ -45,6 +45,8 @@ $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 py -3 apk_update_check.py installed.apk candidate.apk
 ```
 
+Automatic discovery tries SDK locations in order and skips missing or unreadable ones. It prefers the highest complete stable Build Tools version in the first usable location. An explicit `--build-tools` path is used as given; an invalid explicit path is reported rather than silently replaced.
+
 On Linux, the checker also looks in `~/Android/Sdk` when it doesn't find complete Build Tools in your configured SDK locations. If your SDK is elsewhere, set `ANDROID_HOME` to its location shown in Android Studio.
 
 If you prefer an explicit override, use `--build-tools "C:\path\to\Sdk\build-tools\36.0.0"`, replacing the path and version with the ones actually installed. The folder should contain `aapt.exe` (or `aapt` on Linux/macOS) and `lib/apksigner.jar`. If Java isn’t found, set `JAVA_HOME` or put Java on your `PATH`.

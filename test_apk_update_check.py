@@ -368,6 +368,34 @@ class CheckerTests(unittest.TestCase):
                 self.assertEqual(check.sdk_commands(None)[0], [str(custom / exe)])
                 self.assertEqual(check.sdk_commands(expected)[0], [str(expected / exe)])
 
+    def test_auto_sdk_discovery_skips_unreadable_roots_in_priority_order(self):
+        exe = "aapt.exe" if os.name == "nt" else "aapt"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inaccessible = root / "unreadable" / "build-tools"
+            available = root / "available" / "build-tools"
+            complete = available / "36.0.0"
+            partial = available / "37.0.0"
+            (complete / "lib").mkdir(parents=True)
+            (complete / "lib" / "apksigner.jar").touch()
+            (complete / exe).touch()
+            partial.mkdir()
+            (partial / exe).touch()
+            visits = []
+            original = Path.iterdir
+
+            def iterdir(path):
+                visits.append(path)
+                if path == inaccessible:
+                    raise PermissionError("unreadable")
+                return original(path)
+
+            env = {"ANDROID_HOME": str(inaccessible.parent), "ANDROID_SDK_ROOT": str(available.parent)}
+            with patch.object(Path, "iterdir", iterdir), patch.dict(os.environ, env, clear=True), \
+                 patch.object(check.shutil, "which", return_value="java"):
+                self.assertEqual(check.sdk_commands(None)[0], [str(complete.resolve() / exe)])
+            self.assertEqual(visits, [inaccessible, available])
+
     def test_missing_sdk_explains_the_two_path_types(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(Path, "home", return_value=Path(tmp)), \
              patch.dict(os.environ, {}, clear=True), patch.object(check.sys, "platform", "linux"), \
