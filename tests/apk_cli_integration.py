@@ -56,7 +56,7 @@ def build_fixtures(root, aapt, signer, keytool, android_jar, *, demo=False):
             root,
         )
 
-    def build(name, version, alias=None, package="org.example.apkchecker", major="", split="", min_sdk=24, native_abi=None, debuggable=False):
+    def build(name, version, alias=None, package="org.example.apkchecker", major="", split="", min_sdk=24, native_abi=None, debuggable=False, signing_options=()):
         debug = ' android:debuggable="true"' if debuggable else ''
         manifest = root / "AndroidManifest.xml"
         manifest.write_text(
@@ -78,7 +78,7 @@ def build_fixtures(root, aapt, signer, keytool, android_jar, *, demo=False):
             tool(
                 [*signer, "sign", "--ks", f"{alias}.p12", "--ks-key-alias", alias,
                  "--ks-pass", f"pass:{password}", "--key-pass", f"pass:{password}",
-                 "--out", output, unsigned],
+                 *signing_options, "--out", output, unsigned],
                 root,
             )
         return output
@@ -107,6 +107,11 @@ def build_fixtures(root, aapt, signer, keytool, android_jar, *, demo=False):
     tool([*signer, "verify", split], root)
     build("native-candidate", 8, "first", native_abi="arm64-v8a")
     build("debuggable-candidate", 8, "first", debuggable=True)
+    # Inert, SDK-24 fixture for old signature compatibility, not installed.
+    build("v1-only-candidate", 8, "first", signing_options=(
+        "--v1-signing-enabled", "true", "--v2-signing-enabled", "false",
+        "--v3-signing-enabled", "false", "--v4-signing-enabled", "false",
+    ))
     corrupt = root / "not-a-zip.apk"
     corrupt.write_bytes(b"synthetic unreadable APK fixture\n")
     return pairs + [
@@ -218,6 +223,12 @@ def exercise(root, build_tools, android_jar, *, checker, demo=False):
          (1, "refused", "debuggable_apk"), ["--reject-debuggable"]),
         ("non-debuggable candidate meets release policy", installed, newer,
          (0, "pass", "file_checks_passed"), ["--reject-debuggable"]),
+        ("modern signature passes release policy", installed, newer,
+         (0, "pass", "file_checks_passed"), ["--require-modern-signature"]),
+        ("legacy signature allowed by default", installed, root / "v1-only-candidate.apk",
+         (0, "pass", "file_checks_passed"), []),
+        ("legacy signature rejected by opted-in policy", installed, root / "v1-only-candidate.apk",
+         (1, "refused", "modern_signature_required"), ["--require-modern-signature"]),
         ("trusted signer using colon-separated fingerprint", installed, newer, (0, "pass", "file_checks_passed"),
          ["--expected-signer-sha256", grouped_fingerprint]),
         ("device API below new minimum", installed, newer, (1, "refused", "device_api_too_low"),
@@ -335,6 +346,8 @@ def exercise(root, build_tools, android_jar, *, checker, demo=False):
          ["--minimum-target-sdk", "29"], (1, "target_sdk_too_low")),
         ("inspect refuses debuggable app under release policy", root / "debuggable-candidate.apk",
          ["--reject-debuggable"], (1, "debuggable_apk")),
+        ("inspect rejects v1-only signature under policy", root / "v1-only-candidate.apk",
+         ["--require-modern-signature"], (1, "modern_signature_required")),
         ("inspect API below minimum", newer, ["--device-api", "27"], (1, "device_api_too_low")),
         ("inspect incompatible ABI", root / "native-candidate.apk",
          ["--device-abi", "x86_64"], (1, "device_abi_mismatch")),
@@ -388,7 +401,7 @@ def exercise(root, build_tools, android_jar, *, checker, demo=False):
         print(f"PASS: {name}")
     if fingerprints(root) != before:
         raise RuntimeError("The checker changed the generated APK files.")
-    print(f"All {len(cases) + 27} CLI cases passed; APK files unchanged.")
+    print(f"All {len(cases) + 28} CLI cases passed; APK files unchanged.")
 
 
 def main():
