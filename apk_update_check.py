@@ -167,7 +167,7 @@ def sdk_commands(explicit: Path | None) -> tuple[list[str], list[str]]:
             java = str(home_java.resolve())
     if not java:
         raise InspectionError("Java is required; set JAVA_HOME or add java to PATH.")
-    return [str(path / exe)], [java, "-jar", str(path / "lib" / "apksigner.jar")]
+    return [str(path / exe)], [str(Path(java).resolve()), "-jar", str(path / "lib" / "apksigner.jar")]
 
 
 def require_apk_extension(path: Path) -> None:
@@ -198,17 +198,37 @@ def read_native_abis(path: Path) -> tuple[str, ...]:
         raise InspectionError("Could not read the APK’s native library directory.") from None
 
 
+def needs_portable_apk_path(path: Path) -> bool:
+    return os.name == "nt" and not str(path).isascii()
+
+
 def inspect(path: Path, commands: tuple[list[str], list[str]], *, tool_timeout: int = 60) -> Apk:
     require_apk_extension(path)
     if not path.is_file():
         raise InspectionError("Provide an existing local .apk file.")
+    path = path.resolve(strict=True)
+    if not needs_portable_apk_path(path):
+        return inspect_with_tools(path, commands, tool_timeout)
+    # Windows aapt can reject paths with non-ASCII characters. All readers
+    # inspect the same private copy using an ASCII filename in its own folder.
+    try:
+        with tempfile.TemporaryDirectory(prefix="apk-checker-path-") as folder:
+            copy = Path(folder) / "input.apk"
+            shutil.copyfile(path, copy)
+            return inspect_with_tools(copy, commands, tool_timeout, cwd=copy.parent)
+    except OSError:
+        raise InspectionError("Could not stage the APK for the Windows tools. Check temporary disk space.") from None
+
+
+def inspect_with_tools(path: Path, commands: tuple[list[str], list[str]], tool_timeout: int,
+                       *, cwd: Path | None = None) -> Apk:
     aapt, signer = commands
-    apk = str(path.resolve(strict=True))
+    apk = path.name if cwd is not None else str(path)
 
     def run(args: list[str], label: str, signature: bool = False) -> str:
         try:
             p = subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
-                               errors="replace", timeout=tool_timeout, check=False)
+                               errors="replace", timeout=tool_timeout, check=False, cwd=cwd)
         except subprocess.TimeoutExpired:
             raise ToolTimeout(f"{label} timed out after {tool_timeout} seconds.") from None
         except OSError:
@@ -225,7 +245,7 @@ def inspect(path: Path, commands: tuple[list[str], list[str]], *, tool_timeout: 
     badging = run([*aapt, "dump", "badging", apk], "APK metadata reader")
     application_id, version = parse_badging(badging)
     certificate = parse_signer(run([*signer, "verify", "--print-certs", apk], "APK signature verifier", True))
-    return Apk(application_id, version, certificate, parse_min_sdk(badging), read_native_abis(Path(apk)))
+    return Apk(application_id, version, certificate, parse_min_sdk(badging), read_native_abis(path))
 
 
 def compare(installed: Apk, candidate: Apk) -> Result:
