@@ -166,6 +166,10 @@ the device can actually install or run the app.
 
 Use `--minimum-target-sdk 35` in a release check to require the candidate (or a single `--inspect` APK) to target Android API 35 or newer. Pick the level your project requires. This is about the app’s target platform behavior, not the oldest device it can run on. `--device-api` still checks the app’s separate minimum Android API. If Build Tools do not report a numeric target, the checker cannot pass this check. With the flag, inspected APKs in JSON also report `target_sdk` (an integer or `null`).
 
+### Optional: reject apps that enable debugging
+
+Add `--reject-debuggable` to refuse a candidate or single inspected APK whose manifest enables app debugging, even if the package and signer match. This checks the Android debug flag, not how the APK was built or whether its signer is trusted. With the flag, JSON reports each inspected APK’s `debuggable` value. The installed-build APK is not rejected for being debuggable.
+
 ### Optional: install the command from source
 
 From a checkout, run `python -m pip install .` in an activated virtual environment, then use `apk-update-check` instead of `python apk_update_check.py`. For example, `apk-update-check --check-setup` checks your Java and Build Tools. The command still needs those tools installed separately. This installs the checked-out source; there is no package-index release. Run `apk-update-check --version` (or `python apk_update_check.py --version`) to see its version without Android tools. This is the checker version, not an APK version or Git commit.
@@ -177,8 +181,8 @@ Use the exit code to decide whether to proceed. Use the JSON `reason`, not the h
 | Exit code | `status` | `reason` values |
 | --- | --- | --- |
 | 0 | `pass` | `file_checks_passed` (APK comparison), `setup_ready` (setup only), `apk_inspected` (one APK only) |
-| 1 | `refused` | `package_mismatch`, `unexpected_application_id`, `unexpected_signer`, `signer_mismatch`, `not_newer`, `unexpected_installed_version_code`, `unexpected_version_code`, `device_api_too_low`, `device_abi_mismatch`, `target_sdk_too_low`, `invalid_signature`, `checksum_mismatch` |
-| 2 | `unknown` | `cannot_inspect`, `checksum_unavailable`, `setup_unavailable`, `unsupported_signers`, `unsupported_split`, `minimum_sdk_unknown`, `target_sdk_unknown`, `native_abi_unknown`, `tool_timeout` |
+| 1 | `refused` | `package_mismatch`, `unexpected_application_id`, `unexpected_signer`, `signer_mismatch`, `not_newer`, `unexpected_installed_version_code`, `unexpected_version_code`, `device_api_too_low`, `device_abi_mismatch`, `target_sdk_too_low`, `debuggable_apk`, `invalid_signature`, `checksum_mismatch` |
+| 2 | `unknown` | `cannot_inspect`, `checksum_unavailable`, `setup_unavailable`, `unsupported_signers`, `unsupported_split`, `minimum_sdk_unknown`, `target_sdk_unknown`, `debuggable_unknown`, `native_abi_unknown`, `tool_timeout` |
 
 With `--json`, checks write one object to standard output with the keys `status`, `reason`, `message`, `installed`, and `candidate`. Each inspected APK is represented by an object with `application_id`, `version_code` (an integer), `certificate_sha256` (a lowercase hex string), `min_sdk` (an integer or `null` if unknown), and `native_abis` (a sorted list of the standard packaged ABI names). An APK that wasn’t successfully inspected is represented by `null`, even if the other APK was inspected. Both fields are `null` in setup mode.
 
