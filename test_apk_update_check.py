@@ -116,6 +116,31 @@ class CheckerTests(unittest.TestCase):
                 self.assertEqual(check.compare(self.current, apk).reason, reason)
         self.assertEqual(check.compare(self.current, self.same_signer).status, "pass")
 
+    def test_tool_timeout_override_reaches_both_cli_modes(self):
+        for arguments in (["--inspect", "fixture.apk"], ["fixture.apk", "candidate.apk"]):
+            with self.subTest(arguments=arguments), tempfile.TemporaryDirectory() as tmp, \
+                 patch.object(check.Path, "is_file", return_value=True), \
+                 patch.object(check.Path, "resolve", return_value=Path(tmp) / "fixture.apk"), \
+                 patch.object(check, "sdk_commands", return_value=(["aapt"], ["java"])), \
+                 patch.object(check.subprocess, "run", side_effect=subprocess.TimeoutExpired("private", 120)) as run, \
+                 contextlib.redirect_stdout(io.StringIO()) as output:
+                rc = check.main([*arguments, "--tool-timeout", "120", "--json"])
+            report = json.loads(output.getvalue())
+            self.assertEqual((rc, report["reason"]), (2, "tool_timeout"))
+            self.assertIn("120 seconds", report["message"])
+            self.assertNotIn("private", report["message"])
+            self.assertEqual(run.call_args.kwargs["timeout"], 120)
+
+    def test_tool_timeout_is_bounded_and_not_a_setup_option(self):
+        for args in (["--inspect", "fixture.apk", "--tool-timeout", "0"],
+                     ["--inspect", "fixture.apk", "--tool-timeout", "601"],
+                     ["--inspect", "fixture.apk", "--tool-timeout", "2.5"],
+                     ["--check-setup", "--tool-timeout", "120"]):
+            with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()), \
+                 self.assertRaises(SystemExit) as error:
+                check.main(args)
+            self.assertEqual(error.exception.code, 2)
+
     def test_tool_timeout_is_distinct_and_does_not_leak_paths_or_output(self):
         sensitive = "private-example"
         clean = subprocess.CompletedProcess([], 0, stdout="E: manifest (line=1)\n", stderr="")
@@ -405,7 +430,7 @@ class CheckerTests(unittest.TestCase):
             digest = hashlib.sha256(payload).hexdigest()
             paths = []
 
-            def inspect(path, commands):
+            def inspect(path, commands, **kwargs):
                 paths.append(path)
                 if len(paths) == 1:
                     # Simulate a download being replaced after the checksum was read.

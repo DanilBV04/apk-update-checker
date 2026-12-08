@@ -198,7 +198,7 @@ def read_native_abis(path: Path) -> tuple[str, ...]:
         raise InspectionError("Could not read the APK’s native library directory.") from None
 
 
-def inspect(path: Path, commands: tuple[list[str], list[str]]) -> Apk:
+def inspect(path: Path, commands: tuple[list[str], list[str]], *, tool_timeout: int = 60) -> Apk:
     require_apk_extension(path)
     if not path.is_file():
         raise InspectionError("Provide an existing local .apk file.")
@@ -208,9 +208,9 @@ def inspect(path: Path, commands: tuple[list[str], list[str]]) -> Apk:
     def run(args: list[str], label: str, signature: bool = False) -> str:
         try:
             p = subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
-                               errors="replace", timeout=60, check=False)
+                               errors="replace", timeout=tool_timeout, check=False)
         except subprocess.TimeoutExpired:
-            raise ToolTimeout(f"{label} timed out after 60 seconds.") from None
+            raise ToolTimeout(f"{label} timed out after {tool_timeout} seconds.") from None
         except OSError:
             raise InspectionError(f"{label} could not start.") from None
         if p.returncode:
@@ -339,6 +339,7 @@ def check_pair(
     device_api: int | None = None,
     expected_version_code: int | None = None,
     device_abis: list[str] | None = None,
+    *, tool_timeout: int = 60,
 ) -> Result:
     before = after = None
     try:
@@ -352,9 +353,9 @@ def check_pair(
             side = "SDK setup"
             commands = sdk_commands(build_tools)
             side = "Installed APK"
-            before = inspect(installed, commands)
+            before = inspect(installed, commands, tool_timeout=tool_timeout)
             side = "Candidate APK"
-            after = inspect(candidate, commands)
+            after = inspect(candidate, commands, tool_timeout=tool_timeout)
             if (expected_application_id is not None
                     and (before.application_id != expected_application_id
                          or after.application_id != expected_application_id)):
@@ -408,7 +409,7 @@ def check_pair(
 def inspect_single(
     path: Path, build_tools: Path | None, expected_sha256: str | None = None, *,
     expected_application_id: str | None = None, expected_signer_sha256: str | None = None,
-    expected_version_code: int | None = None,
+    expected_version_code: int | None = None, tool_timeout: int = 60,
 ) -> Result:
     side = "APK"
     try:
@@ -421,7 +422,7 @@ def inspect_single(
             side = "SDK setup"
             commands = sdk_commands(build_tools)
             side = "APK"
-            apk = inspect(path, commands)
+            apk = inspect(path, commands, tool_timeout=tool_timeout)
     except (ChecksumMismatch, ChecksumUnavailable) as exc:
         return checksum_failure(exc, "APK")
     except ToolTimeout as exc:
@@ -451,6 +452,12 @@ def inspect_single(
     return Result("pass", "apk_inspected", message, candidate=apk)
 
 
+def timeout_seconds(value: str) -> int:
+    if not re.fullmatch(r"[0-9]{1,3}", value) or not 1 <= int(value) <= 600:
+        raise argparse.ArgumentTypeError("expected a whole number of seconds from 1 through 600")
+    return int(value)
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("installed", nargs="?", type=Path, help="APK corresponding to the installed build")
@@ -471,10 +478,14 @@ def main(argv: list[str] | None = None) -> int:
                    help="require this exact version code for the candidate or inspected APK")
     p.add_argument("--device-abi", type=abi_name, action="append", metavar="ABI",
                    help="supply an ABI supported by the device (repeat to supply several)")
+    p.add_argument("--tool-timeout", type=timeout_seconds, metavar="SECONDS",
+                   help="limit each APK tool invocation (1–600 seconds; default: 60)")
     p.add_argument("--json", action="store_true", help="machine-readable result")
     p.add_argument("--version", action="version", version=VERSION)
     args = p.parse_args(argv)
     if args.check_setup:
+        if args.tool_timeout is not None:
+            p.error("--check-setup does not take --tool-timeout")
         if args.installed is not None or args.candidate is not None:
             p.error("--check-setup does not take APK arguments")
         if args.expected_sha256 is not None:
@@ -501,7 +512,7 @@ def main(argv: list[str] | None = None) -> int:
             args.inspect, args.build_tools, args.expected_sha256,
             expected_application_id=args.expected_package,
             expected_signer_sha256=args.expected_signer_sha256,
-            expected_version_code=args.expected_version_code,
+            expected_version_code=args.expected_version_code, tool_timeout=args.tool_timeout or 60,
         )
     else:
         if args.installed is None or args.candidate is None:
@@ -509,7 +520,8 @@ def main(argv: list[str] | None = None) -> int:
         outcome = check_pair(args.installed, args.candidate, args.build_tools,
                              args.expected_sha256, args.expected_package,
                              args.expected_signer_sha256, args.device_api,
-                             expected_version_code=args.expected_version_code, device_abis=args.device_abi)
+                             expected_version_code=args.expected_version_code, device_abis=args.device_abi,
+                             tool_timeout=args.tool_timeout or 60)
     if args.json:
         print(json.dumps(asdict(outcome), sort_keys=True))
     else:
