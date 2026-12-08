@@ -59,6 +59,8 @@ class Result:
     installed: Apk | None = None
     candidate: Apk | None = None
     apk_sha256: str | None = None
+    installed_apk_sha256: str | None = None
+    candidate_apk_sha256: str | None = None
 
 
 def parse_badging(output: str) -> tuple[str, int]:
@@ -356,10 +358,6 @@ def hashed_copy(path: Path, expected: str | None, cleanup: ExitStack) -> tuple[P
     return copied, actual
 
 
-def checked_copy(path: Path, expected: str, cleanup: ExitStack) -> Path:
-    return hashed_copy(path, expected, cleanup)[0]
-
-
 def checksum_failure(error: ChecksumMismatch | ChecksumUnavailable, label: str) -> Result:
     if isinstance(error, ChecksumMismatch):
         return Result("refused", "checksum_mismatch", f"The {label} does not match the expected SHA-256 checksum.")
@@ -400,19 +398,21 @@ def check_pair(
     device_abis: list[str] | None = None,
     *, tool_timeout: int = 60, expected_installed_sha256: str | None = None,
     expected_installed_version_code: int | None = None,
+    show_sha256: bool = False,
 ) -> Result:
     before = after = None
+    installed_digest = candidate_digest = None
     try:
         side = "Installed APK"
         require_apk_extension(installed)
         side = "Candidate APK"
         require_apk_extension(candidate)
         with ExitStack() as cleanup:
-            if expected_sha256 is not None:
-                candidate = checked_copy(candidate, expected_sha256, cleanup)
-            if expected_installed_sha256 is not None:
+            if expected_sha256 is not None or show_sha256:
+                candidate, candidate_digest = hashed_copy(candidate, expected_sha256, cleanup)
+            if expected_installed_sha256 is not None or show_sha256:
                 side = "Installed APK"
-                installed = checked_copy(installed, expected_installed_sha256, cleanup)
+                installed, installed_digest = hashed_copy(installed, expected_installed_sha256, cleanup)
             side = "SDK setup"
             commands = sdk_commands(build_tools)
             side = "Installed APK"
@@ -442,6 +442,9 @@ def check_pair(
                               f"the expected version code is {expected_version_code}.", before, after)
             result = check_device_requirements(result, device_api, device_abis)
             if result.status == "pass":
+                if show_sha256:
+                    result = replace(result, installed_apk_sha256=installed_digest,
+                                     candidate_apk_sha256=candidate_digest)
                 if expected_installed_sha256 is not None:
                     result = replace(result, message="Installed APK SHA-256 matched. " + result.message)
                 if expected_sha256 is not None:
@@ -530,7 +533,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--expected-sha256", type=expected_digest, metavar="HEX",
                    help="trusted SHA-256 checksum for the candidate or inspected APK (64 hexadecimal characters)")
     p.add_argument("--show-sha256", action="store_true",
-                   help="report the inspected APK file checksum after successful verification (inspect only)")
+                   help="report the APK file checksum(s) after successful verification")
     p.add_argument("--expected-installed-sha256", type=expected_digest, metavar="HEX",
                    help="trusted SHA-256 checksum for the installed-build APK (comparison only)")
     p.add_argument("--expected-package", type=expected_package, metavar="APPLICATION_ID",
@@ -550,8 +553,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true", help="machine-readable result")
     p.add_argument("--version", action="version", version=VERSION)
     args = p.parse_args(argv)
-    if args.show_sha256 and args.inspect is None:
-        p.error("--show-sha256 requires --inspect")
+    if args.show_sha256 and args.check_setup:
+        p.error("--check-setup does not take --show-sha256")
     if args.expected_installed_sha256 is not None and (args.check_setup or args.inspect is not None):
         p.error("--expected-installed-sha256 is only for comparing two APKs")
     if args.expected_installed_version_code is not None and (args.check_setup or args.inspect is not None):
@@ -593,11 +596,13 @@ def main(argv: list[str] | None = None) -> int:
                              expected_version_code=args.expected_version_code, device_abis=args.device_abi,
                              tool_timeout=args.tool_timeout or 60,
                              expected_installed_sha256=args.expected_installed_sha256,
-                             expected_installed_version_code=args.expected_installed_version_code)
+                             expected_installed_version_code=args.expected_installed_version_code,
+                             show_sha256=args.show_sha256)
     if args.json:
         report = asdict(outcome)
-        if outcome.apk_sha256 is None:
-            report.pop("apk_sha256")
+        for field in ("apk_sha256", "installed_apk_sha256", "candidate_apk_sha256"):
+            if report[field] is None:
+                report.pop(field)
         print(json.dumps(report, sort_keys=True))
     else:
         print(f"{outcome.status.upper()}: {outcome.message}")
@@ -614,6 +619,10 @@ def main(argv: list[str] | None = None) -> int:
         elif before and after:
             print(f"{before.application_id} ({before.version_code}) -> "
                   f"{after.application_id} ({after.version_code})")
+            if outcome.installed_apk_sha256 is not None:
+                print(f"Installed-build APK file SHA-256: {outcome.installed_apk_sha256}")
+            if outcome.candidate_apk_sha256 is not None:
+                print(f"Candidate APK file SHA-256: {outcome.candidate_apk_sha256}")
             if outcome.reason in {"signer_mismatch", "unexpected_signer"}:
                 print(f"Installed-build certificate SHA-256: {before.certificate_sha256}")
                 print(f"Candidate certificate SHA-256: {after.certificate_sha256}")
