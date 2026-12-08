@@ -14,7 +14,7 @@ import sys
 import tempfile
 from zipfile import BadZipFile, ZipFile
 
-VERSION = "0.1.0"
+VERSION = "0.1.0.dev0"
 PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+")
 DIGEST = re.compile(r"[0-9a-fA-F]{64}")
 SDK_VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")

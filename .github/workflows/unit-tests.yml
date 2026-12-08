@@ -32,4 +32,6 @@ jobs:
         run: python -m pip install --no-deps .
       - name: Check the installed entry point outside the checkout
         working-directory: ${{ runner.temp }}
-        run: apk-update-check --help
+        run: |
+          apk-update-check --help
+          python -c "from importlib.metadata import version; import subprocess; observed = subprocess.check_output(['apk-update-check', '--version'], text=True).strip(); assert observed == version('apk-update-checker'), observed"
