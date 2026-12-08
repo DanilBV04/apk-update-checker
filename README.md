@@ -20,7 +20,7 @@ The checker reads local files. It doesn’t install anything, connect to a phone
 
 ## Try it
 
-You’ll need Python 3.10 or newer, Java, and Android SDK Build Tools (`aapt` and `apksigner`). There are no Python packages to install. Use the APK that corresponds to the version actually installed, not just a file with the same version name.
+You’ll need Python 3.10 or newer, Java, and Android SDK Build Tools (`aapt` and `apksigner`). Running the script directly requires no Python packages. Use the APK that corresponds to the version actually installed, not just a file with the same version name.
 
 ```sh
 python apk_update_check.py installed.apk candidate.apk
@@ -159,6 +159,10 @@ python apk_update_check.py --inspect release.apk --device-api 34 --device-abi ar
 
 A pass is still inspection only. It checks these two requirements, not whether
 the device can actually install or run the app.
+
+### Optional: install the command from source
+
+From a checkout, run `python -m pip install .` in an activated virtual environment, then use `apk-update-check` instead of `python apk_update_check.py`. For example, `apk-update-check --check-setup` checks your Java and Build Tools. The command still needs those tools installed separately. This installs the checked-out source; there is no package-index release.
 
 ## Using JSON in scripts
 

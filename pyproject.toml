@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "apk-update-checker"
+version = "0.1.0.dev0"
+description = "Check whether two local Android APKs are candidates for an in-place update."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/DanilBV04/apk-update-checker"
+
+[project.scripts]
+apk-update-check = "apk_update_check:main"
+
+[tool.setuptools]
+py-modules = ["apk_update_check"]
