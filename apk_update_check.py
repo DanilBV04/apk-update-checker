@@ -124,6 +124,24 @@ def parse_signer(output: str) -> str:
     return values[0].strip().lower()
 
 
+def find_build_tools(roots: list[Path], exe: str) -> Path | None:
+    for root in roots:
+        try:
+            versions = [(tuple(map(int, match.groups())), directory)
+                        for directory in (root / "build-tools").iterdir()
+                        if (match := SDK_VERSION.fullmatch(directory.name))]
+        except OSError:
+            # An unavailable auto-discovery location must not hide a usable one.
+            continue
+        for _, directory in sorted(versions, reverse=True):
+            try:
+                if (directory / exe).is_file() and (directory / "lib" / "apksigner.jar").is_file():
+                    return directory.resolve()
+            except (OSError, RuntimeError):
+                continue
+    return None
+
+
 def sdk_commands(explicit: Path | None) -> tuple[list[str], list[str]]:
     exe = "aapt.exe" if os.name == "nt" else "aapt"
     if explicit is not None:
@@ -146,14 +164,7 @@ def sdk_commands(explicit: Path | None) -> tuple[list[str], list[str]]:
             roots.append(Path.home() / "Android" / "Sdk")
         if sys.platform == "darwin":
             roots.append(Path.home() / "Library" / "Android" / "sdk")
-        choices = []
-        for root in roots:
-            directory = root / "build-tools"
-            if directory.is_dir():
-                stable = [(tuple(map(int, m.groups())), d.resolve()) for d in directory.iterdir()
-                          if (m := SDK_VERSION.fullmatch(d.name))]
-                choices.extend(path for _, path in sorted(stable, reverse=True))
-        path = next((d for d in choices if (d / exe).is_file() and (d / "lib" / "apksigner.jar").is_file()), None)
+        path = find_build_tools(roots, exe)
         if path is None:
             raise InspectionError(
                 "No complete Android SDK Build Tools installation found. "
