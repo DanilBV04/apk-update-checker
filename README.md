@@ -169,6 +169,22 @@ The runner generates throwaway APKs and signing keys in a temporary directory, c
 
 GitHub Actions’ **Windows real-APK checks** workflow runs this suite on pull requests that change the checker, the integration runner, or the workflow. It can also be run manually from the Actions tab. The regular unit-test workflow remains SDK-free.
 
+### See a safe update and a refusal
+
+Want to see the difference without using your own APKs? Add `--demo` to the
+integration command above. It generates three tiny APKs for the same example
+app and compares version 7 against two version 8 candidates:
+
+```text
+newer with same signer (v7 -> v8): pass (file_checks_passed, exit 0)
+different signer (v7 -> v8): refused (signer_mismatch, exit 1)
+Both demo cases matched expectations; APK files unchanged.
+```
+
+The demo exits successfully when it observes both expected verdicts, including
+the refusal. It removes the APKs and keys when done and never installs anything.
+Omit `--demo` to run the full regression suite.
+
 ## Licence
 
 [MIT](LICENSE).
