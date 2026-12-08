@@ -239,3 +239,5 @@ Omit `--demo` to run the full regression suite. GitHub Actions runs both modes o
 ## Licence
 
 [MIT](LICENSE).
+
+The hosted real-APK suites exercise the installed command on Windows and Linux. To use your own installed command with the fixture runner, pass its executable path as `--checker-command`; the default still tests the source script.

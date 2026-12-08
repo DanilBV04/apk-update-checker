@@ -131,9 +131,9 @@ def fingerprints(root):
             if p.is_file() and p.suffix.lower() == ".apk"}
 
 
-def compare(root, build_tools, name, installed, candidate, expected, options):
+def compare(checker, root, build_tools, name, installed, candidate, expected, options):
     result = run(
-        [sys.executable, "-B", CHECKER, installed, candidate,
+        [*checker, installed, candidate,
          "--build-tools", build_tools, "--json", *options],
         root,
     )
@@ -144,7 +144,7 @@ def compare(root, build_tools, name, installed, candidate, expected, options):
     return result.returncode, report
 
 
-def exercise(root, build_tools, android_jar, *, demo=False):
+def exercise(root, build_tools, android_jar, *, checker, demo=False):
     aapt = build_tools / executable("aapt")
     signer_jar = build_tools / "lib" / "apksigner.jar"
     for required in (aapt, signer_jar, android_jar):
@@ -155,7 +155,7 @@ def exercise(root, build_tools, android_jar, *, demo=False):
     if demo:
         before = fingerprints(root)
         for case in baseline:
-            exit_code, report = compare(root, build_tools, *case, options=[])
+            exit_code, report = compare(checker, root, build_tools, *case, options=[])
             installed = report["installed"]
             candidate = report["candidate"]
             if ((installed["version_code"], candidate["version_code"]) != (7, 8)
@@ -234,7 +234,7 @@ def exercise(root, build_tools, android_jar, *, demo=False):
 
     before = fingerprints(root)
     for case in cases:
-        compare(root, build_tools, *case)
+        compare(checker, root, build_tools, *case)
         print(f"PASS: {case[0]}")
     for name, apk, expected in (
         ("inspect signed APK", root / "installed.apk", (0, "pass", "apk_inspected")),
@@ -242,7 +242,7 @@ def exercise(root, build_tools, android_jar, *, demo=False):
         ("inspect signed split APK", root / "split.apk", (2, "unknown", "unsupported_split")),
         ("inspect valid APK with two signers", root / "multi-signer.apk", (2, "unknown", "unsupported_signers")),
     ):
-        result = run([sys.executable, "-B", CHECKER, "--inspect", apk,
+        result = run([*checker, "--inspect", apk,
                       "--build-tools", build_tools, "--json"], root)
         report = json.loads(result.stdout)
         observed = result.returncode, report["status"], report["reason"]
@@ -264,7 +264,7 @@ def exercise(root, build_tools, android_jar, *, demo=False):
         ("inspect checksum does not bypass signature", unsigned, hashlib.sha256(unsigned.read_bytes()).hexdigest(),
          (1, "refused", "invalid_signature")),
     ):
-        result = run([sys.executable, "-B", CHECKER, "--inspect", apk, "--expected-sha256", digest,
+        result = run([*checker, "--inspect", apk, "--expected-sha256", digest,
                       "--build-tools", build_tools, "--json"], root)
         report = json.loads(result.stdout)
         observed = result.returncode, report["status"], report["reason"]
@@ -277,7 +277,7 @@ def exercise(root, build_tools, android_jar, *, demo=False):
         ("inspect wrong signer", "org.example.apkchecker", "0" * 64, "7", (1, "unexpected_signer")),
         ("inspect wrong version", "org.example.apkchecker", fingerprint[1], "8", (1, "unexpected_version_code")),
     ):
-        result = run([sys.executable, "-B", CHECKER, "--inspect", signed,
+        result = run([*checker, "--inspect", signed,
                       "--expected-package", package, "--expected-signer-sha256", cert,
                       "--expected-version-code", version, "--expected-sha256",
                       hashlib.sha256(signed.read_bytes()).hexdigest(),
@@ -292,7 +292,7 @@ def exercise(root, build_tools, android_jar, *, demo=False):
         ("text inspection signer diagnostics", signed,
          ["--inspect", signed, "--expected-signer-sha256", "0" * 64], "single"),
     ):
-        result = run([sys.executable, "-B", CHECKER, *args, "--build-tools", build_tools], root)
+        result = run([*checker, *args, "--build-tools", build_tools], root)
         observed_cert = run([*signer, "verify", "--print-certs", observed_apk], root)
         observed = re.search(r"Signer #1 certificate SHA-256 digest: ([a-fA-F0-9]{64})", observed_cert.stdout)
         if observed_cert.returncode or observed is None:
@@ -318,7 +318,7 @@ def exercise(root, build_tools, android_jar, *, demo=False):
         ("inspect with no packaged ABI requirement", newer,
          ["--device-abi", "x86_64"], (0, "apk_inspected")),
     ):
-        result = run([sys.executable, "-B", CHECKER, "--inspect", apk, "--build-tools",
+        result = run([*checker, "--inspect", apk, "--build-tools",
                       build_tools, "--json", *options], root)
         report = json.loads(result.stdout)
         if ((result.returncode, report["reason"]) != expected or report["installed"] is not None
@@ -336,10 +336,14 @@ def main():
     parser.add_argument("--android-jar", type=Path, required=True, help="android.jar from SDK platform API 28 or later")
     parser.add_argument("--demo", action="store_true",
                         help="show just the same-signer and different-signer update cases")
+    parser.add_argument("--checker-command", type=Path,
+                        help="path to the installed apk-update-check executable; defaults to the source script")
     args = parser.parse_args()
+    checker = [args.checker_command.resolve()] if args.checker_command else [sys.executable, "-B", CHECKER]
     try:
         with tempfile.TemporaryDirectory(prefix="apk checker fixtures ") as work:
-            exercise(Path(work), args.build_tools.resolve(), args.android_jar.resolve(), demo=args.demo)
+            exercise(Path(work), args.build_tools.resolve(), args.android_jar.resolve(),
+                     checker=checker, demo=args.demo)
     except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
         print(f"Integration check failed: {exc}", file=sys.stderr)
         return 1
