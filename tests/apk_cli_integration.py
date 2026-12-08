@@ -44,7 +44,7 @@ def tool(args, cwd):
         raise RuntimeError(f"{Path(args[0]).name} failed ({result.returncode}):\n{result.stderr}")
 
 
-def build_fixtures(root, aapt, signer, keytool, android_jar):
+def build_fixtures(root, aapt, signer, keytool, android_jar, *, demo=False):
     # This password protects throwaway fixtures only; neither store is reused.
     password = "disposable-fixture"
     for alias in ("first", "second"):
@@ -84,6 +84,14 @@ def build_fixtures(root, aapt, signer, keytool, android_jar):
 
     installed = build("installed", 7, "first")
     newer = build("newer", 8, "first", min_sdk=28)
+    pairs = [
+        ("newer with same signer", installed, newer, (0, "pass", "file_checks_passed")),
+        ("different signer", installed, build("other-signer", 8, "second"),
+         (1, "refused", "signer_mismatch")),
+    ]
+    if demo:
+        return pairs
+
     unsigned_pair = build("multi-signer-input", 8)
     multi_signer = root / "multi-signer.apk"
     # APK Signature Scheme v2 supports multiple signers without signer rotation.
@@ -99,10 +107,7 @@ def build_fixtures(root, aapt, signer, keytool, android_jar):
     build("native-candidate", 8, "first", native_abi="arm64-v8a")
     corrupt = root / "not-a-zip.apk"
     corrupt.write_bytes(b"synthetic unreadable APK fixture\n")
-    return [
-        ("newer with same signer", installed, newer, (0, "pass", "file_checks_passed")),
-        ("different signer", installed, build("other-signer", 8, "second"),
-         (1, "refused", "signer_mismatch")),
+    return pairs + [
         ("different app ID", installed, build("other-app", 8, "first", "org.example.other"),
          (1, "refused", "package_mismatch")),
         ("downgrade", newer, installed, (1, "refused", "not_newer")),
@@ -121,14 +126,47 @@ def build_fixtures(root, aapt, signer, keytool, android_jar):
     ]
 
 
-def exercise(root, build_tools, android_jar):
+def fingerprints(root):
+    return {p.name: hashlib.sha256(p.read_bytes()).digest() for p in root.glob("*.apk")}
+
+
+def compare(root, build_tools, name, installed, candidate, expected, options):
+    result = run(
+        [sys.executable, "-B", CHECKER, installed, candidate,
+         "--build-tools", build_tools, "--json", *options],
+        root,
+    )
+    report = json.loads(result.stdout)
+    observed = (result.returncode, report.get("status"), report.get("reason"))
+    if observed != expected:
+        raise RuntimeError(f"{name}: expected {expected}, got {observed}: {report}")
+    return result.returncode, report
+
+
+def exercise(root, build_tools, android_jar, *, demo=False):
     aapt = build_tools / executable("aapt")
     signer_jar = build_tools / "lib" / "apksigner.jar"
     for required in (aapt, signer_jar, android_jar):
         if not required.is_file():
             raise RuntimeError(f"Required SDK file not found: {required}")
     signer = [jdk_tool("java"), "-jar", signer_jar]
-    baseline = build_fixtures(root, aapt, signer, jdk_tool("keytool"), android_jar)
+    baseline = build_fixtures(root, aapt, signer, jdk_tool("keytool"), android_jar, demo=demo)
+    if demo:
+        before = fingerprints(root)
+        for case in baseline:
+            exit_code, report = compare(root, build_tools, *case, options=[])
+            installed = report["installed"]
+            candidate = report["candidate"]
+            if ((installed["version_code"], candidate["version_code"]) != (7, 8)
+                    or installed["application_id"] != candidate["application_id"]):
+                raise RuntimeError("Demo APK metadata did not match the fixtures.")
+            status, reason = report["status"], report["reason"]
+            print(f"{case[0]} (v7 -> v8): {status} ({reason}, exit {exit_code})")
+        if fingerprints(root) != before:
+            raise RuntimeError("The checker changed the generated APK files.")
+        print("Both demo cases matched expectations; APK files unchanged.")
+        return
+
     cases = [(*case, []) for case in baseline]
     _, installed, newer, _ = baseline[0]
     _, _, wrong_signer, _ = baseline[1]
@@ -174,21 +212,10 @@ def exercise(root, build_tools, android_jar):
          ["--expected-sha256", "0" * 64]),
     ]
 
-    def fingerprints():
-        return {p.name: hashlib.sha256(p.read_bytes()).digest() for p in root.glob("*.apk")}
-
-    before = fingerprints()
-    for name, installed, candidate, expected, options in cases:
-        result = run(
-            [sys.executable, "-B", CHECKER, installed, candidate,
-             "--build-tools", build_tools, "--json", *options],
-            root,
-        )
-        report = json.loads(result.stdout)
-        observed = (result.returncode, report.get("status"), report.get("reason"))
-        if observed != expected:
-            raise RuntimeError(f"{name}: expected {expected}, got {observed}: {report}")
-        print(f"PASS: {name}")
+    before = fingerprints(root)
+    for case in cases:
+        compare(root, build_tools, *case)
+        print(f"PASS: {case[0]}")
     for name, apk, expected in (
         ("inspect signed APK", root / "installed.apk", (0, "pass", "apk_inspected")),
         ("inspect unsigned APK", root / "unsigned.apk", (1, "refused", "invalid_signature")),
@@ -224,7 +251,7 @@ def exercise(root, build_tools, android_jar):
         if observed != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {observed}: {report}")
         print(f"PASS: {name}")
-    if fingerprints() != before:
+    if fingerprints(root) != before:
         raise RuntimeError("The checker changed the generated APK files.")
     print(f"All {len(cases) + 7} CLI cases passed; APK files unchanged.")
 
@@ -233,10 +260,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-tools", type=Path, required=True, help="SDK build-tools version directory")
     parser.add_argument("--android-jar", type=Path, required=True, help="android.jar from SDK platform API 28 or later")
+    parser.add_argument("--demo", action="store_true",
+                        help="show just the same-signer and different-signer update cases")
     args = parser.parse_args()
     try:
         with tempfile.TemporaryDirectory(prefix="apk checker fixtures ") as work:
-            exercise(Path(work), args.build_tools.resolve(), args.android_jar.resolve())
+            exercise(Path(work), args.build_tools.resolve(), args.android_jar.resolve(), demo=args.demo)
     except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
         print(f"Integration check failed: {exc}", file=sys.stderr)
         return 1
