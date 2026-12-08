@@ -178,6 +178,8 @@ def exercise(root, build_tools, android_jar, *, demo=False):
         raise RuntimeError("Could not read the disposable fixture certificate fingerprint")
     grouped_fingerprint = ":".join(fingerprint[1][i:i + 2] for i in range(0, 64, 2)).upper()
     cases += [
+        ("comparison with a custom tool timeout", installed, newer, (0, "pass", "file_checks_passed"),
+         ["--tool-timeout", "120"]),
         ("matching native device ABI", installed, root / "native-candidate.apk", (0, "pass", "file_checks_passed"),
          ["--device-abi", "armeabi-v7a", "--device-abi", "arm64-v8a"]),
         ("no matching native device ABI", installed, root / "native-candidate.apk", (1, "refused", "device_abi_mismatch"),

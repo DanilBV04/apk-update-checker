@@ -150,7 +150,7 @@ For example, when the candidate doesn’t match the supplied checksum, the check
 }
 ```
 
-For APK checks, each Android tool invocation is limited to 60 seconds. A timeout returns `tool_timeout` (exit `2`): retry from a local drive, but don’t treat an incomplete check as a pass.
+APK inspection gives each Android tool invocation 60 seconds by default. If a large APK on slower storage needs longer, try `--tool-timeout 120` in compare or inspect mode (1–600 seconds). This limit applies to each tool call, not to the whole check or to hashing. A timeout returns `tool_timeout` (exit `2`); an incomplete check is never a pass.
 
 Argument errors are different: they exit `2` with usage text on standard error and no JSON on standard output, even with `--json`. A script should handle missing or malformed JSON as a failure to check, not as permission to install.
 
