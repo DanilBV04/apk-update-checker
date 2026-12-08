@@ -167,7 +167,7 @@ python tests/apk_cli_integration.py --build-tools /path/to/sdk/build-tools/36.0.
 
 The runner generates throwaway APKs and signing keys in a temporary directory, checks the CLI's exit codes and JSON results, then removes the fixtures. It needs no phone, personal APKs, or network access once the tools are installed. This still does not test an install or data preservation.
 
-GitHub Actions’ **Windows real-APK checks** workflow runs this suite on pull requests that change the checker, the integration runner, or the workflow. It can also be run manually from the Actions tab. The regular unit-test workflow remains SDK-free.
+GitHub Actions’ **Real-APK checks** workflow runs this suite on Windows and Linux on pull requests that change the checker, the integration runner, or the workflow. It can also be run manually from the Actions tab. The regular unit-test workflow remains SDK-free.
 
 ### See a safe update and a refusal
 
