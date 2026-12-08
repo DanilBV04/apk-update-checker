@@ -399,6 +399,7 @@ def check_pair(
     expected_version_code: int | None = None,
     device_abis: list[str] | None = None,
     *, tool_timeout: int = 60, expected_installed_sha256: str | None = None,
+    expected_installed_version_code: int | None = None,
 ) -> Result:
     before = after = None
     try:
@@ -429,6 +430,11 @@ def check_pair(
                 return Result("refused", "unexpected_signer",
                               "Both APKs must match the expected signing certificate.", before, after)
             result = compare(before, after)
+            if (result.status == "pass" and expected_installed_version_code is not None
+                    and before.version_code != expected_installed_version_code):
+                return Result("refused", "unexpected_installed_version_code",
+                              f"The installed-build APK has version code {before.version_code}; "
+                              f"expected {expected_installed_version_code}.", before, after)
             if (result.status == "pass" and expected_version_code is not None
                     and after.version_code != expected_version_code):
                 return Result("refused", "unexpected_version_code",
@@ -535,6 +541,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="check the candidate or inspected APK against this Android API level")
     p.add_argument("--expected-version-code", type=standard_version_code, metavar="CODE",
                    help="require this exact version code for the candidate or inspected APK")
+    p.add_argument("--expected-installed-version-code", type=standard_version_code, metavar="CODE",
+                   help="require this exact version code for the installed-build APK (comparison only)")
     p.add_argument("--device-abi", type=abi_name, action="append", metavar="ABI",
                    help="supply an ABI supported by the device (repeat to supply several)")
     p.add_argument("--tool-timeout", type=timeout_seconds, metavar="SECONDS",
@@ -546,6 +554,8 @@ def main(argv: list[str] | None = None) -> int:
         p.error("--show-sha256 requires --inspect")
     if args.expected_installed_sha256 is not None and (args.check_setup or args.inspect is not None):
         p.error("--expected-installed-sha256 is only for comparing two APKs")
+    if args.expected_installed_version_code is not None and (args.check_setup or args.inspect is not None):
+        p.error("--expected-installed-version-code is only for comparing two APKs")
     if args.check_setup:
         if args.tool_timeout is not None:
             p.error("--check-setup does not take --tool-timeout")
@@ -582,7 +592,8 @@ def main(argv: list[str] | None = None) -> int:
                              args.expected_signer_sha256, args.device_api,
                              expected_version_code=args.expected_version_code, device_abis=args.device_abi,
                              tool_timeout=args.tool_timeout or 60,
-                             expected_installed_sha256=args.expected_installed_sha256)
+                             expected_installed_sha256=args.expected_installed_sha256,
+                             expected_installed_version_code=args.expected_installed_version_code)
     if args.json:
         report = asdict(outcome)
         if outcome.apk_sha256 is None:

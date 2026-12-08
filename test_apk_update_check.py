@@ -90,6 +90,23 @@ class CheckerTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ArgumentTypeError):
                 check.standard_version_code(value)
 
+    def test_expected_installed_version_code_keeps_the_newer_version_requirement(self):
+        for after, version, expected in (
+                (self.same_signer, "7", (0, "file_checks_passed")),
+                (self.same_signer, "6", (1, "unexpected_installed_version_code")),
+                (self.current, "6", (1, "not_newer"))):
+            with self.subTest(version=version, expected=expected), patch.object(check, "sdk_commands"), \
+                 patch.object(check, "inspect", side_effect=[self.current, after]), \
+                 contextlib.redirect_stdout(io.StringIO()) as output:
+                rc = check.main(["old.apk", "new.apk", "--expected-installed-version-code", version, "--json"])
+            self.assertEqual((rc, json.loads(output.getvalue())["reason"]), expected)
+        for mode in (["--inspect", "old.apk"], ["--check-setup"]):
+            with self.subTest(mode=mode), contextlib.redirect_stderr(io.StringIO()) as error, \
+                 self.assertRaises(SystemExit) as caught:
+                check.main([*mode, "--expected-installed-version-code", "7"])
+            self.assertEqual(caught.exception.code, 2)
+            self.assertIn("only for comparing two APKs", error.getvalue())
+
     def test_device_api_check_preserves_nonpassing_comparisons(self):
         newer = check.Apk("org.example.app", 8, "a" * 64, 28)
         wrong_signer = check.Apk("org.example.app", 8, "b" * 64, 28)
