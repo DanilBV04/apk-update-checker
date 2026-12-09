@@ -84,6 +84,21 @@ independently, and when supplied, each APK is inspected from the copy that was
 hashed. Allow temporary disk space for both files if you use both pins. This
 does not read or confirm what is actually installed on your phone.
 
+If the publisher provides a trusted `SHA256SUMS` file, the checker can select
+the entry itself instead of making you paste the hash:
+
+```sh
+apk-update-check old.apk new.apk --checksum-file SHA256SUMS
+apk-update-check --inspect new.apk --checksum-file SHA256SUMS
+```
+
+The file must use GNU-style SHA-256 lines (the two-space filename separator
+or the binary ` *` separator). The selected filename must match the APK's
+basename exactly, including case; rename the APK back if needed. Missing or
+duplicate matches are usage errors. The checker doesn't open any other
+filenames listed in the manifest. Use a checksum file you already trust:
+a file from an untrusted source is not proof of authenticity.
+
 ### Check that you picked the intended app
 
 Two APKs can match each other but still belong to the wrong app. If you know the intended Android application ID, require it explicitly:

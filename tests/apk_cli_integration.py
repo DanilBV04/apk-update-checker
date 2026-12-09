@@ -380,6 +380,19 @@ def exercise(root, build_tools, android_jar, *, checker, demo=False):
         raise RuntimeError("Growth check did not report the actual signed APK size difference.")
     print("PASS: APK growth at policy boundary and above the CLI limit")
 
+    sums = root / "SHA256SUMS"
+    candidate_digest = hashlib.sha256(newer.read_bytes()).hexdigest()
+    sums.write_text(f"{'0' * 64}  another.apk\n{candidate_digest} *{newer.name}\n", encoding="utf-8")
+    compare(checker, root, build_tools, "checksum file selects candidate basename", installed, newer,
+            (0, "pass", "file_checks_passed"), ["--checksum-file", sums])
+    sums.write_text(f"{'0' * 64}  {newer.name}\n", encoding="utf-8")
+    result = run([*checker, "--inspect", newer, "--build-tools", build_tools,
+                  "--checksum-file", sums, "--json"], root)
+    report = json.loads(result.stdout)
+    if (result.returncode, report.get("reason")) != (1, "checksum_mismatch"):
+        raise RuntimeError(f"Expected checksum-file mismatch before inspection: {report}")
+    print("PASS: trusted checksum file for comparison and single-file inspection")
+
     _, report = compare(checker, root, build_tools, "signed literal version name matches",
                         installed, newer, (0, "pass", "file_checks_passed"),
                         ["--expected-version-name", "1.4.0 RC 1", "--expected-version-code", "8"])
