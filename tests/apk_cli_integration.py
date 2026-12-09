@@ -56,14 +56,15 @@ def build_fixtures(root, aapt, signer, keytool, android_jar, *, demo=False):
             root,
         )
 
-    def build(name, version, alias=None, package="org.example.apkchecker", major="", split="", min_sdk=24, native_abi=None, debuggable=False, signing_options=()):
+    def build(name, version, alias=None, package="org.example.apkchecker", major="", split="", min_sdk=24, native_abi=None, debuggable=False, signing_options=(), test_only=False):
         debug = ' android:debuggable="true"' if debuggable else ''
+        test_flag = ' android:testOnly="true"' if test_only else ''
         manifest = root / "AndroidManifest.xml"
         manifest.write_text(
             '<manifest xmlns:android="http://schemas.android.com/apk/res/android"'
             f' package="{package}" android:versionCode="{version}"{major}{split}>\n'
             f'  <uses-sdk android:minSdkVersion="{min_sdk}" android:targetSdkVersion="28"/>\n'
-            f'  <application android:hasCode="false"{debug}/>\n'
+            f'  <application android:hasCode="false"{debug}{test_flag}/>\n'
             '</manifest>\n',
             encoding="utf-8",
         )
@@ -107,6 +108,7 @@ def build_fixtures(root, aapt, signer, keytool, android_jar, *, demo=False):
     tool([*signer, "verify", split], root)
     build("native-candidate", 8, "first", native_abi="arm64-v8a")
     build("debuggable-candidate", 8, "first", debuggable=True)
+    build("test-only-candidate", 8, "first", test_only=True)
     # Inert, SDK-24 fixture for old signature compatibility, not installed.
     build("v1-only-candidate", 8, "first", signing_options=(
         "--v1-signing-enabled", "true", "--v2-signing-enabled", "false",
@@ -217,6 +219,12 @@ def exercise(root, build_tools, android_jar, *, checker, demo=False):
          ["--minimum-target-sdk", "28"]),
         ("candidate falls below target SDK floor", installed, newer, (1, "refused", "target_sdk_too_low"),
          ["--minimum-target-sdk", "29"]),
+        ("test-only candidate is allowed without opt-in", installed, root / "test-only-candidate.apk",
+         (0, "pass", "file_checks_passed"), []),
+        ("test-only candidate refused under release policy", installed, root / "test-only-candidate.apk",
+         (1, "refused", "test_only_apk"), ["--reject-test-only", "--reject-debuggable"]),
+        ("standard candidate meets test-only policy", installed, newer,
+         (0, "pass", "file_checks_passed"), ["--reject-test-only"]),
         ("debuggable candidate is allowed without opt-in", installed, root / "debuggable-candidate.apk",
          (0, "pass", "file_checks_passed"), []),
         ("debuggable candidate refused under release policy", installed, root / "debuggable-candidate.apk",
@@ -344,6 +352,8 @@ def exercise(root, build_tools, android_jar, *, checker, demo=False):
          ["--minimum-target-sdk", "27"], (0, "apk_inspected")),
         ("inspect target SDK below policy floor", newer,
          ["--minimum-target-sdk", "29"], (1, "target_sdk_too_low")),
+        ("inspect refuses test-only app under release policy", root / "test-only-candidate.apk",
+         ["--reject-test-only"], (1, "test_only_apk")),
         ("inspect refuses debuggable app under release policy", root / "debuggable-candidate.apk",
          ["--reject-debuggable"], (1, "debuggable_apk")),
         ("inspect rejects v1-only signature under policy", root / "v1-only-candidate.apk",

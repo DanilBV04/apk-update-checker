@@ -71,6 +71,36 @@ class CheckerTests(unittest.TestCase):
             self.assertEqual((rc, report["reason"]), expected)
             self.assertEqual(report["candidate"]["target_sdk"], target)
 
+    def test_test_only_manifest_reads_application_flag(self):
+        manifest = "  E: manifest (line=1)\n    E: application (line=2)\n"
+        attr = "      A: android:testOnly(0x01010272)="
+        for suffix, expected in (("", False), (attr + "(type 0x12)0x0", False),
+                                 (attr + "(type 0x12)0xffffffff", True),
+                                 (attr + "@0x7f010000", None),
+                                 ("      E: meta-data (line=3)\n  " + attr + "(type 0x12)0xffffffff", False)):
+            with self.subTest(suffix=suffix):
+                self.assertIs(check.parse_test_only(manifest + suffix), expected)
+        self.assertIsNone(check.parse_test_only("  E: manifest (line=1)"))
+
+    def test_test_only_policy_preserves_default_schema_and_refuses_unknown(self):
+        for state, flag, expected in (
+            (True, [], (0, "file_checks_passed")),
+            (True, ["--reject-test-only"], (1, "test_only_apk")),
+            (False, ["--reject-test-only"], (0, "file_checks_passed")),
+            (None, ["--reject-test-only"], (2, "test_only_unknown")),
+        ):
+            apk = check.Apk("org.example.app", 8, "a" * 64, test_only=state)
+            with self.subTest(state=state, flag=flag), patch.object(check, "sdk_commands"), \
+                 patch.object(check, "inspect", side_effect=[self.current, apk]), \
+                 contextlib.redirect_stdout(io.StringIO()) as output:
+                rc = check.main(["old.apk", "new.apk", *flag, "--json"])
+            report = json.loads(output.getvalue())
+            self.assertEqual((rc, report["reason"]), expected)
+            if flag:
+                self.assertIs(report["candidate"]["test_only"], state)
+            else:
+                self.assertNotIn("test_only", report["candidate"])
+
     def test_debuggable_policy_is_opt_in(self):
         apk = check.Apk("org.example.app", 8, "a" * 64, debuggable=True)
         for flag, expected in (([], (0, "file_checks_passed")),
