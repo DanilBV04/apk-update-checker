@@ -59,6 +59,7 @@ class Apk:
     test_only: bool | None = None
     declared_permissions: tuple[str, ...] | None = None
     size_bytes: int | None = None
+    version_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -77,6 +78,7 @@ class Result:
     forbidden_permissions: tuple[str, ...] | None = None
     declared_permissions: tuple[str, ...] | None = None
     apk_size_bytes: int | None = None
+    apk_version_name: str | None = None
 
 
 def parse_badging(output: str) -> tuple[str, int]:
@@ -168,6 +170,36 @@ def parse_declared_permissions(output: str) -> tuple[str, ...] | None:
             return None
         found.add(current[0])
     return tuple(sorted(found))
+
+
+def version_name_expectation(value: str) -> str:
+    if not 1 <= len(value) <= 255 or not value.isprintable() or any(c in value for c in ('"', '\\')):
+        raise argparse.ArgumentTypeError("expected a non-empty literal version name (up to 255 printable characters, no double quotes or backslashes)")
+    return value
+
+
+def parse_version_name(manifest: str) -> str | None:
+    root = re.search(r"(?m)^( *)E: manifest(?: +.*)?$", manifest)
+    if root is None:
+        return None
+    prefix = root[1] + "  "
+    attrs = []
+    for line in manifest[root.end():].splitlines():
+        if line.lstrip().startswith("E: "):
+            break
+        if line.startswith(prefix + "A: android:versionName("):
+            attrs.append(line[len(prefix):])
+    if len(attrs) != 1:
+        return None
+    match = re.fullmatch(
+        r'A: android:versionName\(0x0101021c\)="([^"\\]*)"(?: \(Raw: "\1"\))?', attrs[0]
+    )
+    if not match:
+        return None
+    try:
+        return version_name_expectation(match[1])
+    except argparse.ArgumentTypeError:
+        return None
 
 
 def parse_test_only(output: str) -> bool | None:
@@ -371,7 +403,7 @@ def inspect_with_tools(path: Path, commands: tuple[list[str], list[str]], tool_t
                read_native_abis(path), parse_target_sdk(badging),
                any(line.strip() == "application-debuggable" for line in badging.splitlines()),
                parse_signature_schemes(verification), parse_test_only(manifest),
-               parse_declared_permissions(manifest))
+               parse_declared_permissions(manifest), version_name=parse_version_name(manifest))
 
 
 def compare(installed: Apk, candidate: Apk) -> Result:
@@ -483,6 +515,19 @@ def checksum_failure(error: ChecksumMismatch | ChecksumUnavailable, label: str) 
                   f"Could not copy and hash the {label}. Check file access and temporary disk space.")
 
 
+def check_version_name(result: Result, expected: str | None) -> Result:
+    if expected is None or result.status != "pass" or result.candidate is None:
+        return result
+    actual = result.candidate.version_name
+    if actual is None:
+        return replace(result, status="unknown", reason="version_name_unknown",
+                       message="Could not read a supported literal version name from the APK manifest.")
+    if actual != expected:
+        return replace(result, status="refused", reason="unexpected_version_name", apk_version_name=actual,
+                       message="The APK does not have the expected version name.")
+    return replace(result, apk_version_name=actual)
+
+
 def check_apk_size(result: Result, maximum: int | None) -> Result:
     if maximum is None or result.status != "pass" or result.candidate is None:
         return result
@@ -590,7 +635,7 @@ def check_pair(
     show_permission_changes: bool = False, allowed_added_permissions: set[str] | None = None,
     reject_min_sdk_increase: bool = False, reject_native_abi_loss: bool = False,
     denied_permissions: set[str] | None = None, show_permissions: bool = False,
-    max_apk_bytes: int | None = None,
+    max_apk_bytes: int | None = None, expected_version_name: str | None = None,
 ) -> Result:
     before = after = None
     installed_digest = candidate_digest = None
@@ -634,6 +679,7 @@ def check_pair(
                               f"the expected version code is {expected_version_code}.", before, after)
             result = check_device_requirements(result, device_api, device_abis, minimum_target_sdk,
                                                reject_debuggable, require_modern_signature, reject_test_only)
+            result = check_version_name(result, expected_version_name)
             result = check_apk_size(result, max_apk_bytes)
             result = check_forbidden_permissions(result, denied_permissions)
             if show_permissions:
@@ -705,7 +751,7 @@ def inspect_single(
     show_sha256: bool = False, minimum_target_sdk: int | None = None,
     reject_debuggable: bool = False, require_modern_signature: bool = False, reject_test_only: bool = False,
     denied_permissions: set[str] | None = None, show_permissions: bool = False,
-    max_apk_bytes: int | None = None,
+    max_apk_bytes: int | None = None, expected_version_name: str | None = None,
 ) -> Result:
     side = "APK"
     digest = None
@@ -751,6 +797,7 @@ def inspect_single(
     result = Result("pass", "apk_inspected", message, candidate=apk)
     outcome = check_device_requirements(result, device_api, device_abis, minimum_target_sdk,
                                         reject_debuggable, require_modern_signature, reject_test_only)
+    outcome = check_version_name(outcome, expected_version_name)
     outcome = check_apk_size(outcome, max_apk_bytes)
     outcome = check_forbidden_permissions(outcome, denied_permissions)
     if show_permissions:
@@ -875,6 +922,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="require each verified signer to match a trusted certificate SHA-256 fingerprint")
     p.add_argument("--device-api", type=api_level, metavar="LEVEL",
                    help="check the candidate or inspected APK against this Android API level")
+    p.add_argument("--expected-version-name", type=version_name_expectation, metavar="NAME",
+                   help="require this exact literal version name for the candidate or inspected APK")
     p.add_argument("--expected-version-code", type=standard_version_code, metavar="CODE",
                    help="require this exact version code for the candidate or inspected APK")
     p.add_argument("--expected-installed-version-code", type=standard_version_code, metavar="CODE",
@@ -945,6 +994,8 @@ def main(argv: list[str] | None = None) -> int:
             p.error("--check-setup does not take --expected-signer-sha256")
         if args.device_api is not None:
             p.error("--check-setup does not take --device-api")
+        if args.expected_version_name is not None:
+            p.error("--check-setup does not take --expected-version-name")
         if args.expected_version_code is not None:
             p.error("--check-setup does not take --expected-version-code")
         if args.device_abi:
@@ -970,7 +1021,7 @@ def main(argv: list[str] | None = None) -> int:
             minimum_target_sdk=args.minimum_target_sdk, reject_debuggable=args.reject_debuggable,
             require_modern_signature=args.require_modern_signature, reject_test_only=args.reject_test_only,
             denied_permissions=set(args.deny_permission or ()), show_permissions=args.show_permissions,
-            max_apk_bytes=args.max_apk_bytes,
+            max_apk_bytes=args.max_apk_bytes, expected_version_name=args.expected_version_name,
         )
     else:
         if args.installed is None or args.candidate is None:
@@ -988,7 +1039,7 @@ def main(argv: list[str] | None = None) -> int:
                              reject_min_sdk_increase=args.reject_min_sdk_increase,
                              reject_native_abi_loss=args.reject_native_abi_loss,
                              denied_permissions=set(args.deny_permission or ()), show_permissions=args.show_permissions,
-                             max_apk_bytes=args.max_apk_bytes,
+                             max_apk_bytes=args.max_apk_bytes, expected_version_name=args.expected_version_name,
                              show_permission_changes=args.show_permission_changes,
                              allowed_added_permissions=(set(args.allow_added_permission or ())
                                                         if args.reject_added_permissions else None))
@@ -996,7 +1047,7 @@ def main(argv: list[str] | None = None) -> int:
         report = asdict(outcome)
         for field in ("apk_sha256", "installed_apk_sha256", "candidate_apk_sha256",
                       "added_permissions", "removed_permissions", "unapproved_permissions", "forbidden_permissions",
-                      "declared_permissions", "apk_size_bytes"):
+                      "declared_permissions", "apk_size_bytes", "apk_version_name"):
             if report[field] is None:
                 report.pop(field)
         for side in ("installed", "candidate"):
@@ -1004,6 +1055,7 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             report[side].pop("declared_permissions")
             report[side].pop("size_bytes")
+            report[side].pop("version_name")
             if args.minimum_target_sdk is None:
                 report[side].pop("target_sdk")
             if not args.reject_debuggable:
@@ -1015,6 +1067,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, sort_keys=True))
     else:
         print(f"{outcome.status.upper()}: {outcome.message}")
+        if outcome.apk_version_name is not None:
+            print(f"APK version name: {outcome.apk_version_name}")
         if outcome.status == "pass" and outcome.apk_size_bytes is not None:
             print(f"APK file size: {outcome.apk_size_bytes} bytes")
         if outcome.declared_permissions is not None:
