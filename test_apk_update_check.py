@@ -308,7 +308,8 @@ class CheckerTests(unittest.TestCase):
 
             with patch.object(check, "needs_portable_apk_path", return_value=True), \
                  patch.object(check, "inspect_with_tools", side_effect=verify_copy):
-                self.assertEqual(check.inspect(source, (["aapt"], ["signer"])), self.current)
+                self.assertEqual(check.inspect(source, (["aapt"], ["signer"])),
+                                 check.replace(self.current, size_bytes=source.stat().st_size))
 
             self.assertEqual(source.read_bytes(), b"fixture")
             self.assertEqual(len(copies), 1)
@@ -869,6 +870,19 @@ class CheckerTests(unittest.TestCase):
         self.assertEqual(check.report_declared_permissions(empty).declared_permissions, ())
         refused = check.replace(empty, status="refused")
         self.assertIs(check.report_declared_permissions(refused), refused)
+
+    def test_size_budget_includes_boundary_and_distinguishes_unknown(self):
+        result = check.Result("pass", "ok", "pass", candidate=check.replace(self.same_signer, size_bytes=100))
+        allowed = check.check_apk_size(result, 100)
+        self.assertEqual((allowed.status, allowed.apk_size_bytes), ("pass", 100))
+        refused = check.check_apk_size(result, 99)
+        self.assertEqual((refused.status, refused.reason, refused.apk_size_bytes),
+                         ("refused", "apk_too_large", 100))
+        unknown = check.check_apk_size(check.replace(result, candidate=self.same_signer), 100)
+        self.assertEqual((unknown.status, unknown.reason), ("unknown", "apk_size_unknown"))
+        for value in ("0", "-1", "50M", "9223372036854775808"):
+            with self.subTest(value=value), self.assertRaises(ArgumentTypeError):
+                check.apk_size_limit(value)
 
     def test_missing_apk_does_not_run_tools(self):
         with patch.object(check.subprocess, "run") as run, self.assertRaises(check.InspectionError):

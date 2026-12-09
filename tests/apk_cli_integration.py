@@ -212,7 +212,7 @@ def exercise(root, build_tools, android_jar, *, checker, demo=False):
     shutil.copyfile(newer, named_candidate)
     cases += [
         ("compare APKs with spaces and accents", named_installed, named_candidate,
-         (0, "pass", "file_checks_passed"), []),
+         (0, "pass", "file_checks_passed"), ["--max-apk-bytes", str(named_candidate.stat().st_size)]),
         ("verify checksum with spaces and accents", named_installed, named_candidate,
          (0, "pass", "file_checks_passed"),
          ["--expected-sha256", hashlib.sha256(named_candidate.read_bytes()).hexdigest()]),
@@ -349,6 +349,20 @@ def exercise(root, build_tools, android_jar, *, checker, demo=False):
     if result.returncode or "Declared permissions: android.permission.INTERNET, android.permission.RECORD_AUDIO" not in result.stdout:
         raise RuntimeError("Inspection did not print the expected permission inventory.")
     print("PASS: candidate and single-APK permission inventories in text and JSON")
+
+    apk_length = newer.stat().st_size
+    size_policy = root / "Size policy.json"
+    size_policy.write_text(json.dumps({"max_apk_bytes": apk_length}), encoding="utf-8")
+    _, report = compare(checker, root, build_tools, "size cap at exact file size using policy",
+                        installed, newer, (0, "pass", "file_checks_passed"), ["--policy", size_policy])
+    if report.get("apk_size_bytes") != apk_length:
+        raise RuntimeError(f"Expected measured candidate size: {report}")
+    result = run([*checker, "--inspect", newer, "--build-tools", build_tools, "--show-sha256",
+                  "--max-apk-bytes", str(apk_length - 1), "--json"], root)
+    report = json.loads(result.stdout)
+    if (result.returncode, report.get("reason"), report.get("apk_size_bytes")) != (1, "apk_too_large", apk_length):
+        raise RuntimeError(f"Expected size refusal on the verified snapshot: {report}")
+    print("PASS: maximum APK size at boundary and for a larger signed APK")
     compare(checker, root, build_tools, "higher minimum Android API is refused",
             installed, newer, (1, "refused", "minimum_sdk_increased"), ["--reject-min-sdk-increase"])
     compare(checker, root, build_tools, "unchanged minimum Android API passes",

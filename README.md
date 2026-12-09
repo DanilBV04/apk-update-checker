@@ -251,6 +251,19 @@ and file checksums on the command line. A CLI flag can add a check, but cannot
 silently replace a different app ID, signer, or target API from the file. Unknown
 or duplicate keys and invalid values stop the command before SDK tools run.
 
+### Keep releases within a file-size budget
+
+```sh
+apk-update-check --inspect release.apk --max-apk-bytes 52428800
+```
+
+A file above the limit is refused; one exactly at the limit is allowed.
+The same check can compare two builds (the limit applies to the candidate)
+or be saved in a release policy as the integer `"max_apk_bytes"`. With
+`--json`, the check reports the measured `apk_size_bytes` once the file
+reaches this rule. This is the size of the APK file, not its installed
+size, a store delivery estimate, or a limit on resources used by the checker.
+
 ### Review all permissions in a release
 
 ```sh

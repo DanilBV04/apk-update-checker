@@ -58,6 +58,7 @@ class Apk:
     signature_schemes: tuple[str, ...] | None = None
     test_only: bool | None = None
     declared_permissions: tuple[str, ...] | None = None
+    size_bytes: int | None = None
 
 
 @dataclass(frozen=True)
@@ -75,6 +76,7 @@ class Result:
     unapproved_permissions: tuple[str, ...] | None = None
     forbidden_permissions: tuple[str, ...] | None = None
     declared_permissions: tuple[str, ...] | None = None
+    apk_size_bytes: int | None = None
 
 
 def parse_badging(output: str) -> tuple[str, int]:
@@ -308,7 +310,7 @@ def apk_file_stamp(path: Path) -> tuple[int, ...]:
 def stable_apk(path: Path):
     before = apk_file_stamp(path)
     try:
-        yield
+        yield before[2]  # Measured size of the input covered by this guard.
     finally:
         try:
             after = apk_file_stamp(path)
@@ -323,16 +325,17 @@ def inspect(path: Path, commands: tuple[list[str], list[str]], *, tool_timeout: 
     if not path.is_file():
         raise InspectionError("Provide an existing local .apk file.")
     path = path.resolve(strict=True)
-    with stable_apk(path):
+    with stable_apk(path) as size:
         if not needs_portable_apk_path(path):
-            return inspect_with_tools(path, commands, tool_timeout)
+            return replace(inspect_with_tools(path, commands, tool_timeout), size_bytes=size)
         # Windows aapt can reject paths with non-ASCII characters. All readers
         # inspect the same private copy using an ASCII filename in its own folder.
         try:
             with tempfile.TemporaryDirectory(prefix="apk-checker-path-") as folder:
                 copy = Path(folder) / "input.apk"
                 shutil.copyfile(path, copy)
-                return inspect_with_tools(copy, commands, tool_timeout, cwd=copy.parent)
+                size = copy.stat().st_size
+                return replace(inspect_with_tools(copy, commands, tool_timeout, cwd=copy.parent), size_bytes=size)
         except OSError:
             raise InspectionError("Could not stage the APK for the Windows tools. Check temporary disk space.") from None
 
@@ -480,6 +483,19 @@ def checksum_failure(error: ChecksumMismatch | ChecksumUnavailable, label: str) 
                   f"Could not copy and hash the {label}. Check file access and temporary disk space.")
 
 
+def check_apk_size(result: Result, maximum: int | None) -> Result:
+    if maximum is None or result.status != "pass" or result.candidate is None:
+        return result
+    size = result.candidate.size_bytes
+    if size is None:
+        return replace(result, status="unknown", reason="apk_size_unknown",
+                       message="Could not determine the APK file size.")
+    if size > maximum:
+        return replace(result, status="refused", reason="apk_too_large", apk_size_bytes=size,
+                       message=f"The APK is {size} bytes; the limit is {maximum} bytes.")
+    return replace(result, apk_size_bytes=size)
+
+
 def report_declared_permissions(result: Result) -> Result:
     apk = result.candidate
     if result.status != "pass" or apk is None:
@@ -574,6 +590,7 @@ def check_pair(
     show_permission_changes: bool = False, allowed_added_permissions: set[str] | None = None,
     reject_min_sdk_increase: bool = False, reject_native_abi_loss: bool = False,
     denied_permissions: set[str] | None = None, show_permissions: bool = False,
+    max_apk_bytes: int | None = None,
 ) -> Result:
     before = after = None
     installed_digest = candidate_digest = None
@@ -617,6 +634,7 @@ def check_pair(
                               f"the expected version code is {expected_version_code}.", before, after)
             result = check_device_requirements(result, device_api, device_abis, minimum_target_sdk,
                                                reject_debuggable, require_modern_signature, reject_test_only)
+            result = check_apk_size(result, max_apk_bytes)
             result = check_forbidden_permissions(result, denied_permissions)
             if show_permissions:
                 result = report_declared_permissions(result)
@@ -687,6 +705,7 @@ def inspect_single(
     show_sha256: bool = False, minimum_target_sdk: int | None = None,
     reject_debuggable: bool = False, require_modern_signature: bool = False, reject_test_only: bool = False,
     denied_permissions: set[str] | None = None, show_permissions: bool = False,
+    max_apk_bytes: int | None = None,
 ) -> Result:
     side = "APK"
     digest = None
@@ -732,6 +751,7 @@ def inspect_single(
     result = Result("pass", "apk_inspected", message, candidate=apk)
     outcome = check_device_requirements(result, device_api, device_abis, minimum_target_sdk,
                                         reject_debuggable, require_modern_signature, reject_test_only)
+    outcome = check_apk_size(outcome, max_apk_bytes)
     outcome = check_forbidden_permissions(outcome, denied_permissions)
     if show_permissions:
         outcome = report_declared_permissions(outcome)
@@ -741,6 +761,12 @@ def inspect_single(
 def timeout_seconds(value: str) -> int:
     if not re.fullmatch(r"[0-9]{1,3}", value) or not 1 <= int(value) <= 600:
         raise argparse.ArgumentTypeError("expected a whole number of seconds from 1 through 600")
+    return int(value)
+
+
+def apk_size_limit(value: str) -> int:
+    if not re.fullmatch(r"[0-9]{1,19}", value) or not 1 <= int(value) <= 2**63 - 1:
+        raise argparse.ArgumentTypeError("expected a positive APK size in bytes (at most 9223372036854775807)")
     return int(value)
 
 
@@ -760,6 +786,7 @@ POLICY_FIELDS = {
     "expected_package": (str, expected_package),
     "expected_signer_sha256": (str, expected_signer_fingerprint),
     "minimum_target_sdk": (int, lambda value: api_level(str(value))),
+    "max_apk_bytes": (int, lambda value: apk_size_limit(str(value))),
     "reject_debuggable": (bool, bool),
     "reject_test_only": (bool, bool),
     "require_modern_signature": (bool, bool),
@@ -854,6 +881,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="refuse an update that reduces packaged native ABI coverage relative to the baseline")
     p.add_argument("--reject-min-sdk-increase", action="store_true",
                    help="refuse an update that raises the minimum Android API of the baseline APK")
+    p.add_argument("--max-apk-bytes", type=apk_size_limit, metavar="BYTES",
+                   help="refuse a candidate or inspected APK larger than this file size in bytes")
     p.add_argument("--minimum-target-sdk", type=api_level, metavar="LEVEL",
                    help="require the candidate or inspected APK to target at least this Android API level")
     p.add_argument("--reject-debuggable", action="store_true",
@@ -889,6 +918,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.expected_installed_version_code is not None and (args.check_setup or args.inspect is not None):
         p.error("--expected-installed-version-code is only for comparing two APKs")
     if args.check_setup:
+        if args.max_apk_bytes is not None:
+            p.error("--check-setup does not take --max-apk-bytes")
         if args.show_permissions:
             p.error("--check-setup does not take --show-permissions")
         if args.deny_permission:
@@ -930,6 +961,7 @@ def main(argv: list[str] | None = None) -> int:
             minimum_target_sdk=args.minimum_target_sdk, reject_debuggable=args.reject_debuggable,
             require_modern_signature=args.require_modern_signature, reject_test_only=args.reject_test_only,
             denied_permissions=set(args.deny_permission or ()), show_permissions=args.show_permissions,
+            max_apk_bytes=args.max_apk_bytes,
         )
     else:
         if args.installed is None or args.candidate is None:
@@ -947,6 +979,7 @@ def main(argv: list[str] | None = None) -> int:
                              reject_min_sdk_increase=args.reject_min_sdk_increase,
                              reject_native_abi_loss=args.reject_native_abi_loss,
                              denied_permissions=set(args.deny_permission or ()), show_permissions=args.show_permissions,
+                             max_apk_bytes=args.max_apk_bytes,
                              show_permission_changes=args.show_permission_changes,
                              allowed_added_permissions=(set(args.allow_added_permission or ())
                                                         if args.reject_added_permissions else None))
@@ -954,13 +987,14 @@ def main(argv: list[str] | None = None) -> int:
         report = asdict(outcome)
         for field in ("apk_sha256", "installed_apk_sha256", "candidate_apk_sha256",
                       "added_permissions", "removed_permissions", "unapproved_permissions", "forbidden_permissions",
-                      "declared_permissions"):
+                      "declared_permissions", "apk_size_bytes"):
             if report[field] is None:
                 report.pop(field)
         for side in ("installed", "candidate"):
             if report[side] is None:
                 continue
             report[side].pop("declared_permissions")
+            report[side].pop("size_bytes")
             if args.minimum_target_sdk is None:
                 report[side].pop("target_sdk")
             if not args.reject_debuggable:
@@ -972,6 +1006,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, sort_keys=True))
     else:
         print(f"{outcome.status.upper()}: {outcome.message}")
+        if outcome.status == "pass" and outcome.apk_size_bytes is not None:
+            print(f"APK file size: {outcome.apk_size_bytes} bytes")
         if outcome.declared_permissions is not None:
             print("Declared permissions: " + (", ".join(outcome.declared_permissions) or "none"))
         if outcome.forbidden_permissions:
