@@ -764,6 +764,67 @@ class CheckerTests(unittest.TestCase):
             self.assertEqual((report.status, report.reason), ("unknown", "apk_changed"))
             self.assertIsNone(report.apk_sha256)
 
+    def test_release_policy_applies_to_cli_checks(self):
+        signer = "a" * 64
+        policy = {
+            "expected_package": "org.example.app", "expected_signer_sha256": signer,
+            "minimum_target_sdk": 35, "reject_debuggable": True, "reject_test_only": True,
+            "require_modern_signature": True, "reject_min_sdk_increase": True,
+            "reject_native_abi_loss": True,
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "policy.json"
+            config.write_text(json.dumps(policy), encoding="utf-8")
+            with patch.object(check, "check_pair", return_value=check.Result("pass", "ok", "pass")) as pair, \
+                 contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(check.main([
+                    "old.apk", "new.apk", "--policy", str(config),
+                    "--expected-version-code", "42", "--expected-package", "org.example.app",
+                ]), 0)
+            self.assertEqual(pair.call_args.args[4:6], ("org.example.app", signer))
+            self.assertEqual(pair.call_args.kwargs["expected_version_code"], 42)
+            for key in ("minimum_target_sdk", "reject_debuggable", "reject_test_only",
+                        "require_modern_signature", "reject_min_sdk_increase", "reject_native_abi_loss"):
+                self.assertEqual(pair.call_args.kwargs[key], policy[key])
+
+            config.write_text('{"reject_debuggable": false, "minimum_target_sdk": 35}', encoding="utf-8")
+            with patch.object(check, "inspect_single", return_value=check.Result("pass", "ok", "pass")) as inspect, \
+                 contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(check.main(["--inspect", "new.apk", "--policy", str(config),
+                                             "--reject-debuggable"]), 0)
+            self.assertTrue(inspect.call_args.kwargs["reject_debuggable"])
+            self.assertEqual(inspect.call_args.kwargs["minimum_target_sdk"], 35)
+
+    def test_invalid_or_conflicting_policy_stops_before_tools(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "policy.json"
+            normal = ["old.apk", "new.apk"]
+            for payload, args, message in [
+                (None, normal, "could not be read"),
+                (b" " * 65_537, normal, "at most 64 KiB"),
+                (b'["expected_package"]', normal, "non-empty JSON object"),
+                (b'{}', normal, "non-empty JSON object"),
+                (b'{"reject_debugable":true}', normal, "unknown key"),
+                (b'{"reject_debuggable":true,"reject_debuggable":false}', normal, "duplicate keys"),
+                (b'{"reject_debuggable":1}', normal, "must be of type bool"),
+                (b'{"minimum_target_sdk":true}', normal, "must be of type int"),
+                (b'{"minimum_target_sdk":0}', normal, "positive integer"),
+                (b'{"expected_signer_sha256":"wrong"}', normal, "expected_signer_sha256"),
+                (b'{"expected_package":"org.example.app"}', [*normal, "--expected-package", "org.other.app"],
+                 "conflicts with --expected-package"),
+                (b'{"reject_min_sdk_increase":true}', ["--inspect", "new.apk"], "requires two APKs"),
+                (b'{"reject_test_only":true}', ["--check-setup"], "does not take --policy"),
+            ]:
+                with self.subTest(message=message):
+                    if payload is not None:
+                        config.write_bytes(payload)
+                    with patch.object(check, "sdk_commands") as sdk, \
+                         contextlib.redirect_stderr(io.StringIO()) as error, self.assertRaises(SystemExit) as caught:
+                        check.main([*args, "--policy", str(config)])
+                    sdk.assert_not_called()
+                    self.assertEqual(caught.exception.code, 2)
+                    self.assertIn(message, error.getvalue())
+
     def test_missing_apk_does_not_run_tools(self):
         with patch.object(check.subprocess, "run") as run, self.assertRaises(check.InspectionError):
             check.inspect(Path("nonexistent.apk"), (["aapt"], ["apksigner"]))

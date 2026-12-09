@@ -222,6 +222,35 @@ APK inspection gives each Android tool invocation 60 seconds by default. If a la
 
 Argument errors are different: they exit `2` with usage text on standard error and no JSON on standard output, even with `--json`. A script should handle missing or malformed JSON as a failure to check, not as permission to install.
 
+## Reuse release checks
+
+Keep the checks that stay the same from release to release in a UTF-8 JSON file.
+For example, save this as `release-policy.json`, replacing the sample application
+ID and certificate fingerprint with values from your trusted release process:
+
+```json
+{
+  "expected_package": "org.example.app",
+  "expected_signer_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "minimum_target_sdk": 35,
+  "reject_debuggable": true,
+  "reject_test_only": true,
+  "require_modern_signature": true
+}
+```
+
+```sh
+apk-update-check old.apk new.apk --policy release-policy.json --expected-version-code 42 --json
+```
+
+All fields are optional, but the file must contain at least one. The six keys
+above work with either comparison or `--inspect`. For comparison only, you can
+also set `reject_min_sdk_increase` and `reject_native_abi_loss` to JSON booleans.
+Set only the rules you need. Keep per-build values such as exact version codes
+and file checksums on the command line. A CLI flag can add a check, but cannot
+silently replace a different app ID, signer, or target API from the file. Unknown
+or duplicate keys and invalid values stop the command before SDK tools run.
+
 ## What a pass doesn’t mean
 
 This is a file check, not a test install. It can’t guarantee that your device will accept the APK, that the file came from a trustworthy source, or that the app will preserve your data. It’s for standalone, single-signer APKs. Split installs, signer rotation, and extended version codes are outside its scope. A verified APK with multiple signers is reported as unsupported (`unsupported_signers`, exit 2), not as an invalid signature.

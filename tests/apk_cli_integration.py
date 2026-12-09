@@ -191,6 +191,20 @@ def exercise(root, build_tools, android_jar, *, checker, demo=False):
     if fingerprint is None:
         raise RuntimeError("Could not read the disposable fixture certificate fingerprint")
     grouped_fingerprint = ":".join(fingerprint[1][i:i + 2] for i in range(0, 64, 2)).upper()
+    policy_path = root / "Release policy.json"
+    policy_path.write_text(json.dumps({
+        "expected_package": "org.example.apkchecker",
+        "expected_signer_sha256": grouped_fingerprint,
+        "reject_debuggable": True,
+        "reject_test_only": True,
+        "require_modern_signature": True,
+    }), encoding="utf-8")
+    cases += [
+        ("signed release meets reusable policy", installed, newer,
+         (0, "pass", "file_checks_passed"), ["--policy", policy_path, "--expected-version-code", "8"]),
+        ("debuggable APK refused by reusable policy", installed, root / "debuggable-candidate.apk",
+         (1, "refused", "debuggable_apk"), ["--policy", policy_path]),
+    ]
     # A downloaded APK may have spaces, accented letters, and an uppercase suffix.
     named_installed = root / "Café installed 7.apk"
     named_candidate = root / "Café candidate 8.APK"
