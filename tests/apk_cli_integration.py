@@ -108,6 +108,7 @@ def build_fixtures(root, aapt, signer, keytool, android_jar, *, demo=False):
     split = build("split", 8, "first", split=' split="config.en"')
     tool([*signer, "verify", split], root)
     build("native-candidate", 8, "first", native_abi="arm64-v8a")
+    build("native-baseline-x86", 7, "first", native_abi="x86_64")
     build("debuggable-candidate", 8, "first", debuggable=True)
     build("test-only-candidate", 8, "first", test_only=True)
     build("permissions-before", 7, "first", permissions=("android.permission.CAMERA", "android.permission.INTERNET"))
@@ -302,6 +303,16 @@ def exercise(root, build_tools, android_jar, *, checker, demo=False):
             root / "permissions-before.apk", root / "permissions-after.apk",
             (0, "pass", "file_checks_passed"), ["--reject-min-sdk-increase"])
     print("PASS: minimum Android API release gate detects dropped platform support")
+    compare(checker, root, build_tools, "existing x86 coverage lost",
+            root / "native-baseline-x86.apk", root / "native-candidate.apk",
+            (1, "refused", "native_abi_lost"), ["--reject-native-abi-loss"])
+    compare(checker, root, build_tools, "introducing native ABI restrictions is refused",
+            installed, root / "native-candidate.apk", (1, "refused", "native_abi_restricted"),
+            ["--reject-native-abi-loss"])
+    compare(checker, root, build_tools, "dropping native library requirements is allowed",
+            root / "native-baseline-x86.apk", newer, (0, "pass", "file_checks_passed"),
+            ["--reject-native-abi-loss"])
+    print("PASS: the native ABI gate detects lost coverage and accepts portable candidates")
     for case in cases:
         compare(checker, root, build_tools, *case)
         print(f"PASS: {case[0]}")

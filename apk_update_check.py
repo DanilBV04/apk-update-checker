@@ -521,7 +521,7 @@ def check_pair(
     show_sha256: bool = False, minimum_target_sdk: int | None = None,
     reject_debuggable: bool = False, require_modern_signature: bool = False, reject_test_only: bool = False,
     show_permission_changes: bool = False, allowed_added_permissions: set[str] | None = None,
-    reject_min_sdk_increase: bool = False,
+    reject_min_sdk_increase: bool = False, reject_native_abi_loss: bool = False,
 ) -> Result:
     before = after = None
     installed_digest = candidate_digest = None
@@ -573,6 +573,18 @@ def check_pair(
                     if after.min_sdk > before.min_sdk:
                         return replace(result, status="refused", reason="minimum_sdk_increased",
                                        message=f"The minimum Android API rose from {before.min_sdk} to {after.min_sdk}.")
+                if reject_native_abi_loss:
+                    if before.native_abis is None or after.native_abis is None:
+                        return replace(result, status="unknown", reason="native_abis_unknown",
+                                       message="Could not read the packaged native ABIs in both APKs.")
+                    if after.native_abis:
+                        if not before.native_abis:
+                            return replace(result, status="refused", reason="native_abi_restricted",
+                                           message="The candidate introduces a packaged native ABI restriction.")
+                        lost = sorted(set(before.native_abis) - set(after.native_abis))
+                        if lost:
+                            return replace(result, status="refused", reason="native_abi_lost",
+                                           message="The candidate drops packaged native ABIs: " + ", ".join(lost) + ".")
                 if show_permission_changes or allowed_added_permissions is not None:
                     if before.declared_permissions is None or after.declared_permissions is None:
                         return replace(result, status="unknown", reason="permissions_unknown",
@@ -699,6 +711,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="require this exact version code for the candidate or inspected APK")
     p.add_argument("--expected-installed-version-code", type=standard_version_code, metavar="CODE",
                    help="require this exact version code for the installed-build APK (comparison only)")
+    p.add_argument("--reject-native-abi-loss", action="store_true",
+                   help="refuse an update that reduces packaged native ABI coverage relative to the baseline")
     p.add_argument("--reject-min-sdk-increase", action="store_true",
                    help="refuse an update that raises the minimum Android API of the baseline APK")
     p.add_argument("--minimum-target-sdk", type=api_level, metavar="LEVEL",
@@ -716,6 +730,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true", help="machine-readable result")
     p.add_argument("--version", action="version", version=VERSION)
     args = p.parse_args(argv)
+    if args.reject_native_abi_loss and (args.check_setup or args.inspect is not None):
+        p.error("--reject-native-abi-loss requires two APKs")
     if args.reject_min_sdk_increase and (args.check_setup or args.inspect is not None):
         p.error("--reject-min-sdk-increase requires two APKs")
     if args.allow_added_permission and not args.reject_added_permissions:
@@ -782,6 +798,7 @@ def main(argv: list[str] | None = None) -> int:
                              reject_debuggable=args.reject_debuggable,
                              require_modern_signature=args.require_modern_signature, reject_test_only=args.reject_test_only,
                              reject_min_sdk_increase=args.reject_min_sdk_increase,
+                             reject_native_abi_loss=args.reject_native_abi_loss,
                              show_permission_changes=args.show_permission_changes,
                              allowed_added_permissions=(set(args.allow_added_permission or ())
                                                         if args.reject_added_permissions else None))
