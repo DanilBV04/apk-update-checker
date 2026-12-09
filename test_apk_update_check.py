@@ -317,12 +317,14 @@ class CheckerTests(unittest.TestCase):
     def test_tool_timeout_override_reaches_both_cli_modes(self):
         for arguments in (["--inspect", "fixture.apk"], ["fixture.apk", "candidate.apk"]):
             with self.subTest(arguments=arguments), tempfile.TemporaryDirectory() as tmp, \
-                 patch.object(check.Path, "is_file", return_value=True), \
-                 patch.object(check.Path, "resolve", return_value=Path(tmp) / "fixture.apk"), \
                  patch.object(check, "sdk_commands", return_value=(["aapt"], ["java"])), \
                  patch.object(check.subprocess, "run", side_effect=subprocess.TimeoutExpired("private", 120)) as run, \
                  contextlib.redirect_stdout(io.StringIO()) as output:
-                rc = check.main([*arguments, "--tool-timeout", "120", "--json"])
+                inputs = [str(Path(tmp) / arg) if arg.endswith(".apk") else arg for arg in arguments]
+                for path in inputs:
+                    if path.endswith(".apk"):
+                        Path(path).touch()
+                rc = check.main([*inputs, "--tool-timeout", "120", "--json"])
             report = json.loads(output.getvalue())
             self.assertEqual((rc, report["reason"]), (2, "tool_timeout"))
             self.assertIn("120 seconds", report["message"])
@@ -744,6 +746,23 @@ class CheckerTests(unittest.TestCase):
                 check.main(args)
             self.assertEqual(stopped.exception.code, 2)
             self.assertIn(message, error.getvalue())
+
+    def test_apk_change_ends_check_without_a_verdict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = Path(tmp) / "new.apk"
+            apk.write_bytes(b"synthetic fixture")
+            commands = (["aapt"], ["signer"])
+            stamp = check.apk_file_stamp(apk)
+            with patch.object(check, "sdk_commands", return_value=commands), \
+                 patch.object(check, "inspect_with_tools", return_value=self.current), \
+                 patch.object(check, "apk_file_stamp", side_effect=[stamp, (*stamp[:-1], stamp[-1] + 1)]):
+                report = check.inspect_single(apk, None)
+            self.assertEqual((report.status, report.reason), ("unknown", "apk_changed"))
+            self.assertIsNone(report.candidate)
+            with patch.object(check, "apk_file_stamp", side_effect=[stamp, FileNotFoundError()]):
+                report = check.inspect_single(apk, None, expected_sha256="0" * 64)
+            self.assertEqual((report.status, report.reason), ("unknown", "apk_changed"))
+            self.assertIsNone(report.apk_sha256)
 
     def test_missing_apk_does_not_run_tools(self):
         with patch.object(check.subprocess, "run") as run, self.assertRaises(check.InspectionError):
