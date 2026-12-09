@@ -965,6 +965,20 @@ class CheckerTests(unittest.TestCase):
                 self.assertIn("allowed_permissions", error.getvalue())
                 self.assertEqual(caught.exception.code, 2)
 
+    def test_apk_growth_budget_boundary_shrink_and_missing_size(self):
+        baseline = check.replace(self.current, size_bytes=100)
+        for size, cap, status, expected in ((101, 1, "pass", 1), (101, 0, "refused", 1),
+                                             (100, 0, "pass", 0), (99, 0, "pass", -1),
+                                             (None, 0, "unknown", None)):
+            result = check.Result("pass", "ok", "pass", baseline, check.replace(self.same_signer, size_bytes=size))
+            report = check.check_apk_growth(result, cap)
+            self.assertEqual((report.status, report.apk_growth_bytes), (status, expected))
+        for options in (["--inspect", "new.apk"], ["--check-setup"]):
+            with contextlib.redirect_stderr(io.StringIO()) as error, self.assertRaises(SystemExit) as caught:
+                check.main([*options, "--max-apk-growth-bytes", "0"])
+            self.assertEqual(caught.exception.code, 2)
+            self.assertIn("requires two APKs", error.getvalue())
+
     def test_missing_apk_does_not_run_tools(self):
         with patch.object(check.subprocess, "run") as run, self.assertRaises(check.InspectionError):
             check.inspect(Path("nonexistent.apk"), (["aapt"], ["apksigner"]))
