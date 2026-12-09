@@ -56,15 +56,16 @@ def build_fixtures(root, aapt, signer, keytool, android_jar, *, demo=False):
             root,
         )
 
-    def build(name, version, alias=None, package="org.example.apkchecker", major="", split="", min_sdk=24, native_abi=None, debuggable=False, signing_options=(), test_only=False):
+    def build(name, version, alias=None, package="org.example.apkchecker", major="", split="", min_sdk=24, native_abi=None, debuggable=False, signing_options=(), test_only=False, permissions=()):
         debug = ' android:debuggable="true"' if debuggable else ''
         test_flag = ' android:testOnly="true"' if test_only else ''
+        declarations = ''.join(f'  <uses-permission android:name="{item}"/>\n' for item in permissions)
         manifest = root / "AndroidManifest.xml"
         manifest.write_text(
             '<manifest xmlns:android="http://schemas.android.com/apk/res/android"'
             f' package="{package}" android:versionCode="{version}"{major}{split}>\n'
             f'  <uses-sdk android:minSdkVersion="{min_sdk}" android:targetSdkVersion="28"/>\n'
-            f'  <application android:hasCode="false"{debug}{test_flag}/>\n'
+            f'{declarations}  <application android:hasCode="false"{debug}{test_flag}/>\n'
             '</manifest>\n',
             encoding="utf-8",
         )
@@ -109,6 +110,8 @@ def build_fixtures(root, aapt, signer, keytool, android_jar, *, demo=False):
     build("native-candidate", 8, "first", native_abi="arm64-v8a")
     build("debuggable-candidate", 8, "first", debuggable=True)
     build("test-only-candidate", 8, "first", test_only=True)
+    build("permissions-before", 7, "first", permissions=("android.permission.CAMERA", "android.permission.INTERNET"))
+    build("permissions-after", 8, "first", permissions=("android.permission.RECORD_AUDIO", "android.permission.INTERNET"))
     # Inert, SDK-24 fixture for old signature compatibility, not installed.
     build("v1-only-candidate", 8, "first", signing_options=(
         "--v1-signing-enabled", "true", "--v2-signing-enabled", "false",
@@ -269,6 +272,18 @@ def exercise(root, build_tools, android_jar, *, checker, demo=False):
     ]
 
     before = fingerprints(root)
+    _, report = compare(checker, root, build_tools, "declared permission changes",
+                        root / "permissions-before.apk", root / "permissions-after.apk",
+                        (0, "pass", "file_checks_passed"), ["--show-permission-changes"])
+    if (report.get("added_permissions"), report.get("removed_permissions")) != (
+        ["android.permission.RECORD_AUDIO"], ["android.permission.CAMERA"]
+    ):
+        raise RuntimeError(f"Incorrect declared permission diff: {report}")
+    _, report = compare(checker, root, build_tools, "no declared permission changes",
+                        installed, newer, (0, "pass", "file_checks_passed"), ["--show-permission-changes"])
+    if (report.get("added_permissions"), report.get("removed_permissions")) != ([], []):
+        raise RuntimeError(f"Incorrect empty permission diff: {report}")
+    print("PASS: declared permission additions, removals and no-change")
     for case in cases:
         compare(checker, root, build_tools, *case)
         print(f"PASS: {case[0]}")

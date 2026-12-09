@@ -71,6 +71,20 @@ class CheckerTests(unittest.TestCase):
             self.assertEqual((rc, report["reason"]), expected)
             self.assertEqual(report["candidate"]["target_sdk"], target)
 
+    def test_declared_permissions_ignore_other_manifest_elements(self):
+        manifest = (
+            '  E: manifest (line=1)\n'
+            '    E: permission (line=2)\n'
+            '      A: android:name="org.example.custom"\n'
+            '    E: uses-permission (line=3)\n'
+            '      A: android:name(0x01010003)="android.permission.CAMERA"\n'
+            '    E: uses-permission-sdk-23 (line=4)\n'
+            '      A: android:name="android.permission.CAMERA"\n'
+            '    E: application (line=5)\n'
+        )
+        self.assertEqual(check.parse_declared_permissions(manifest), ("android.permission.CAMERA",))
+        self.assertIsNone(check.parse_declared_permissions(manifest + "    E: uses-permission (line=6)\n"))
+
     def test_test_only_manifest_reads_application_flag(self):
         manifest = "  E: manifest (line=1)\n    E: application (line=2)\n"
         attr = "      A: android:testOnly(0x01010272)="
