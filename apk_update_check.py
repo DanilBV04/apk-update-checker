@@ -521,6 +521,7 @@ def check_pair(
     show_sha256: bool = False, minimum_target_sdk: int | None = None,
     reject_debuggable: bool = False, require_modern_signature: bool = False, reject_test_only: bool = False,
     show_permission_changes: bool = False, allowed_added_permissions: set[str] | None = None,
+    reject_min_sdk_increase: bool = False,
 ) -> Result:
     before = after = None
     installed_digest = candidate_digest = None
@@ -565,6 +566,13 @@ def check_pair(
             result = check_device_requirements(result, device_api, device_abis, minimum_target_sdk,
                                                reject_debuggable, require_modern_signature, reject_test_only)
             if result.status == "pass":
+                if reject_min_sdk_increase:
+                    if before.min_sdk is None or after.min_sdk is None:
+                        return replace(result, status="unknown", reason="minimum_sdk_unknown",
+                                       message="Could not read the minimum Android API from both APKs.")
+                    if after.min_sdk > before.min_sdk:
+                        return replace(result, status="refused", reason="minimum_sdk_increased",
+                                       message=f"The minimum Android API rose from {before.min_sdk} to {after.min_sdk}.")
                 if show_permission_changes or allowed_added_permissions is not None:
                     if before.declared_permissions is None or after.declared_permissions is None:
                         return replace(result, status="unknown", reason="permissions_unknown",
@@ -691,6 +699,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="require this exact version code for the candidate or inspected APK")
     p.add_argument("--expected-installed-version-code", type=standard_version_code, metavar="CODE",
                    help="require this exact version code for the installed-build APK (comparison only)")
+    p.add_argument("--reject-min-sdk-increase", action="store_true",
+                   help="refuse an update that raises the minimum Android API of the baseline APK")
     p.add_argument("--minimum-target-sdk", type=api_level, metavar="LEVEL",
                    help="require the candidate or inspected APK to target at least this Android API level")
     p.add_argument("--reject-debuggable", action="store_true",
@@ -706,6 +716,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true", help="machine-readable result")
     p.add_argument("--version", action="version", version=VERSION)
     args = p.parse_args(argv)
+    if args.reject_min_sdk_increase and (args.check_setup or args.inspect is not None):
+        p.error("--reject-min-sdk-increase requires two APKs")
     if args.allow_added_permission and not args.reject_added_permissions:
         p.error("--allow-added-permission requires --reject-added-permissions")
     if args.reject_added_permissions and (args.check_setup or args.inspect is not None):
@@ -769,6 +781,7 @@ def main(argv: list[str] | None = None) -> int:
                              show_sha256=args.show_sha256, minimum_target_sdk=args.minimum_target_sdk,
                              reject_debuggable=args.reject_debuggable,
                              require_modern_signature=args.require_modern_signature, reject_test_only=args.reject_test_only,
+                             reject_min_sdk_increase=args.reject_min_sdk_increase,
                              show_permission_changes=args.show_permission_changes,
                              allowed_added_permissions=(set(args.allow_added_permission or ())
                                                         if args.reject_added_permissions else None))
