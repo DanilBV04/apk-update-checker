@@ -79,6 +79,7 @@ class Result:
     unlisted_permissions: tuple[str, ...] | None = None
     declared_permissions: tuple[str, ...] | None = None
     apk_size_bytes: int | None = None
+    apk_growth_bytes: int | None = None
     apk_version_name: str | None = None
 
 
@@ -542,6 +543,20 @@ def check_apk_size(result: Result, maximum: int | None) -> Result:
     return replace(result, apk_size_bytes=size)
 
 
+def check_apk_growth(result: Result, maximum: int | None) -> Result:
+    if maximum is None or result.status != "pass" or result.installed is None or result.candidate is None:
+        return result
+    old_size, new_size = result.installed.size_bytes, result.candidate.size_bytes
+    if old_size is None or new_size is None:
+        return replace(result, status="unknown", reason="apk_size_unknown",
+                       message="Could not determine the file size of both APKs.")
+    growth = new_size - old_size
+    if growth > maximum:
+        return replace(result, status="refused", reason="apk_growth_exceeded", apk_growth_bytes=growth,
+                       message=f"The candidate APK grew by {growth} bytes; the limit is {maximum} bytes.")
+    return replace(result, apk_growth_bytes=growth)
+
+
 def report_declared_permissions(result: Result) -> Result:
     apk = result.candidate
     if result.status != "pass" or apk is None:
@@ -654,6 +669,7 @@ def check_pair(
     denied_permissions: set[str] | None = None, show_permissions: bool = False,
     allowed_permissions: set[str] | None = None,
     max_apk_bytes: int | None = None, expected_version_name: str | None = None,
+    max_apk_growth_bytes: int | None = None,
 ) -> Result:
     before = after = None
     installed_digest = candidate_digest = None
@@ -699,6 +715,7 @@ def check_pair(
                                                reject_debuggable, require_modern_signature, reject_test_only)
             result = check_version_name(result, expected_version_name)
             result = check_apk_size(result, max_apk_bytes)
+            result = check_apk_growth(result, max_apk_growth_bytes)
             result = check_forbidden_permissions(result, denied_permissions)
             result = check_allowed_permissions(result, allowed_permissions)
             if show_permissions:
@@ -838,6 +855,12 @@ def apk_size_limit(value: str) -> int:
     return int(value)
 
 
+def apk_growth_limit(value: str) -> int:
+    if not re.fullmatch(r"[0-9]{1,19}", value) or int(value) > 2**63 - 1:
+        raise argparse.ArgumentTypeError("expected a nonnegative APK growth limit in bytes")
+    return int(value)
+
+
 def permission_list(value: list[object], *, allow_empty: bool = False) -> list[str]:
     names = []
     for item in value:
@@ -856,6 +879,7 @@ POLICY_FIELDS = {
     "expected_signer_sha256": (str, expected_signer_fingerprint),
     "minimum_target_sdk": (int, lambda value: api_level(str(value))),
     "max_apk_bytes": (int, lambda value: apk_size_limit(str(value))),
+    "max_apk_growth_bytes": (int, lambda value: apk_growth_limit(str(value))),
     "reject_debuggable": (bool, bool),
     "reject_test_only": (bool, bool),
     "require_modern_signature": (bool, bool),
@@ -955,6 +979,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="refuse an update that reduces packaged native ABI coverage relative to the baseline")
     p.add_argument("--reject-min-sdk-increase", action="store_true",
                    help="refuse an update that raises the minimum Android API of the baseline APK")
+    p.add_argument("--max-apk-growth-bytes", type=apk_growth_limit, metavar="BYTES",
+                   help="refuse a candidate that grows by more than this many bytes (comparison only)")
     p.add_argument("--max-apk-bytes", type=apk_size_limit, metavar="BYTES",
                    help="refuse a candidate or inspected APK larger than this file size in bytes")
     p.add_argument("--minimum-target-sdk", type=api_level, metavar="LEVEL",
@@ -980,6 +1006,8 @@ def main(argv: list[str] | None = None) -> int:
         args.policy = args.validate_policy
     if args.policy is not None:
         apply_policy(p, args)
+    if args.max_apk_growth_bytes is not None and (args.check_setup or args.inspect is not None):
+        p.error("--max-apk-growth-bytes requires two APKs")
     if args.reject_native_abi_loss and (args.check_setup or args.inspect is not None):
         p.error("--reject-native-abi-loss requires two APKs")
     if args.reject_min_sdk_increase and (args.check_setup or args.inspect is not None):
@@ -1066,6 +1094,7 @@ def main(argv: list[str] | None = None) -> int:
                              allowed_permissions=(None if args.allowed_permissions is None
                                                   else set(args.allowed_permissions)),
                              max_apk_bytes=args.max_apk_bytes, expected_version_name=args.expected_version_name,
+                             max_apk_growth_bytes=args.max_apk_growth_bytes,
                              show_permission_changes=args.show_permission_changes,
                              allowed_added_permissions=(set(args.allow_added_permission or ())
                                                         if args.reject_added_permissions else None))
@@ -1073,7 +1102,8 @@ def main(argv: list[str] | None = None) -> int:
         report = asdict(outcome)
         for field in ("apk_sha256", "installed_apk_sha256", "candidate_apk_sha256",
                       "added_permissions", "removed_permissions", "unapproved_permissions", "forbidden_permissions",
-                      "declared_permissions", "apk_size_bytes", "apk_version_name", "unlisted_permissions"):
+                      "declared_permissions", "apk_size_bytes", "apk_growth_bytes", "apk_version_name",
+                      "unlisted_permissions"):
             if report[field] is None:
                 report.pop(field)
         for side in ("installed", "candidate"):
@@ -1095,6 +1125,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{outcome.status.upper()}: {outcome.message}")
         if outcome.apk_version_name is not None:
             print(f"APK version name: {outcome.apk_version_name}")
+        if outcome.status == "pass" and outcome.apk_growth_bytes is not None:
+            print(f"APK file-size change: {outcome.apk_growth_bytes:+d} bytes")
         if outcome.status == "pass" and outcome.apk_size_bytes is not None:
             print(f"APK file size: {outcome.apk_size_bytes} bytes")
         if outcome.declared_permissions is not None:

@@ -290,6 +290,17 @@ or be saved in a release policy as the integer `"max_apk_bytes"`. With
 reaches this rule. This is the size of the APK file, not its installed
 size, a store delivery estimate, or a limit on resources used by the checker.
 
+To limit growth from the previous build instead of setting an absolute cap:
+
+```sh
+apk-update-check old.apk new.apk --max-apk-growth-bytes 1048576
+```
+
+The comparison accepts growth exactly at the limit. Use `0` to permit only
+same-size or smaller APKs. The `max_apk_growth_bytes` policy field requires a
+comparison. With `--json`, a completed growth check emits `apk_growth_bytes`;
+a negative value means the candidate is smaller.
+
 ### Review all permissions in a release
 
 ```sh

@@ -365,6 +365,21 @@ def exercise(root, build_tools, android_jar, *, checker, demo=False):
         raise RuntimeError(f"Expected size refusal on the verified snapshot: {report}")
     print("PASS: maximum APK size at boundary and for a larger signed APK")
 
+    larger = root / "native-candidate.apk"
+    growth = larger.stat().st_size - installed.stat().st_size
+    if growth <= 0:
+        raise RuntimeError("Expected native fixture to be larger than the baseline")
+    growth_policy = root / "Growth policy.json"
+    growth_policy.write_text(json.dumps({"max_apk_growth_bytes": growth}), encoding="utf-8")
+    _, result_growth = compare(checker, root, build_tools, "growth at exact policy boundary",
+                               installed, larger, (0, "pass", "file_checks_passed"), ["--policy", growth_policy])
+    _, result_refused = compare(checker, root, build_tools, "growth above release budget",
+                                installed, larger, (1, "refused", "apk_growth_exceeded"),
+                                ["--max-apk-growth-bytes", str(growth - 1), "--show-sha256"])
+    if result_growth.get("apk_growth_bytes") != growth or result_refused.get("apk_growth_bytes") != growth:
+        raise RuntimeError("Growth check did not report the actual signed APK size difference.")
+    print("PASS: APK growth at policy boundary and above the CLI limit")
+
     _, report = compare(checker, root, build_tools, "signed literal version name matches",
                         installed, newer, (0, "pass", "file_checks_passed"),
                         ["--expected-version-name", "1.4.0 RC 1", "--expected-version-code", "8"])
