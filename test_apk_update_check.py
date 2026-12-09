@@ -825,6 +825,40 @@ class CheckerTests(unittest.TestCase):
                     self.assertEqual(caught.exception.code, 2)
                     self.assertIn(message, error.getvalue())
 
+    def test_forbidden_permission_rule_fails_closed(self):
+        forbidden = {"android.permission.INTERNET", "android.permission.CAMERA"}
+        initial = check.Result("pass", "ok", "pass", self.current, self.same_signer)
+        missing = check.check_forbidden_permissions(initial, forbidden)
+        self.assertEqual((missing.status, missing.reason), ("unknown", "permissions_unknown"))
+        names = ("android.permission.INTERNET", "android.permission.CAMERA", "android.permission.VIBRATE")
+        candidate = check.replace(self.same_signer, declared_permissions=names)
+        result = check.replace(initial, candidate=candidate)
+        refused = check.check_forbidden_permissions(result, forbidden)
+        self.assertEqual((refused.status, refused.reason), ("refused", "forbidden_permissions"))
+        self.assertEqual(refused.forbidden_permissions, tuple(sorted(forbidden)))
+        self.assertIs(check.check_forbidden_permissions(result, {"android.permission.camera"}), result)
+
+    def test_policy_and_cli_add_to_permission_deny_list(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            policy = Path(tmp) / "policy.json"
+            policy.write_text('{"deny_permission":["android.permission.CAMERA"]}', encoding="utf-8")
+            with patch.object(check, "inspect_single", return_value=check.Result("pass", "ok", "pass")) as inspect, \
+                 contextlib.redirect_stdout(io.StringIO()):
+                rc = check.main(["--inspect", "new.apk", "--policy", str(policy),
+                                 "--deny-permission", "android.permission.INTERNET"])
+            self.assertEqual(rc, 0)
+            self.assertEqual(inspect.call_args.kwargs["denied_permissions"], {
+                "android.permission.CAMERA", "android.permission.INTERNET",
+            })
+            for entry in ("[]", "[12]", '["android.permission.*"]'):
+                policy.write_text('{"deny_permission":' + entry + '}', encoding="utf-8")
+                with self.subTest(entry=entry), patch.object(check, "inspect_single") as inspect, \
+                     contextlib.redirect_stderr(io.StringIO()) as error, self.assertRaises(SystemExit) as caught:
+                    check.main(["--inspect", "new.apk", "--policy", str(policy)])
+                inspect.assert_not_called()
+                self.assertIn("deny_permission", error.getvalue())
+                self.assertEqual(caught.exception.code, 2)
+
     def test_missing_apk_does_not_run_tools(self):
         with patch.object(check.subprocess, "run") as run, self.assertRaises(check.InspectionError):
             check.inspect(Path("nonexistent.apk"), (["aapt"], ["apksigner"]))

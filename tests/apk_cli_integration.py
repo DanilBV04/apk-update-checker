@@ -311,6 +311,26 @@ def exercise(root, build_tools, android_jar, *, checker, demo=False):
     compare(checker, root, build_tools, "no additions under strict permission policy",
             installed, newer, (0, "pass", "file_checks_passed"), ["--reject-added-permissions"])
     print("PASS: strict permission gate blocks unexpected additions and accepts approved changes")
+
+    _, report = compare(checker, root, build_tools, "forbidden permission already in baseline",
+                        root / "permissions-before.apk", root / "permissions-after.apk",
+                        (1, "refused", "forbidden_permissions"),
+                        ["--deny-permission", "android.permission.INTERNET"])
+    if report.get("forbidden_permissions") != ["android.permission.INTERNET"]:
+        raise RuntimeError(f"Incorrect forbidden permissions: {report}")
+    compare(checker, root, build_tools, "removed permission does not fail candidate policy",
+            root / "permissions-before.apk", root / "permissions-after.apk",
+            (0, "pass", "file_checks_passed"), ["--deny-permission", "android.permission.CAMERA"])
+    deny_policy = root / "Deny policy.json"
+    deny_policy.write_text('{"deny_permission":["android.permission.RECORD_AUDIO"]}', encoding="utf-8")
+    result = run([*checker, "--inspect", root / "permissions-after.apk", "--build-tools", build_tools,
+                  "--policy", deny_policy, "--deny-permission", "android.permission.INTERNET", "--json"], root)
+    report = json.loads(result.stdout)
+    if (result.returncode, report.get("reason"), report.get("forbidden_permissions")) != (
+        1, "forbidden_permissions", ["android.permission.INTERNET", "android.permission.RECORD_AUDIO"]
+    ):
+        raise RuntimeError(f"Standalone permission policy did not combine both sources: {report}")
+    print("PASS: forbidden permission in baseline, candidate-only check, and standalone policy")
     compare(checker, root, build_tools, "higher minimum Android API is refused",
             installed, newer, (1, "refused", "minimum_sdk_increased"), ["--reject-min-sdk-increase"])
     compare(checker, root, build_tools, "unchanged minimum Android API passes",

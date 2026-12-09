@@ -251,6 +251,21 @@ and file checksums on the command line. A CLI flag can add a check, but cannot
 silently replace a different app ID, signer, or target API from the file. Unknown
 or duplicate keys and invalid values stop the command before SDK tools run.
 
+### Forbid a permission even without a baseline
+
+If your app should never request a permission, check for it directly:
+
+```sh
+apk-update-check --inspect release.apk --deny-permission android.permission.RECORD_AUDIO
+```
+
+The check also works with two APKs and looks at the candidate only. Unlike
+`--reject-added-permissions`, it refuses a matching declaration even if the
+previous version already had it. Repeat the flag for multiple exact,
+case-sensitive names. A release policy can set `"deny_permission"` to a JSON
+array of names; flags can add to that list, not remove from it. This checks
+manifest declarations, not whether a device would grant a permission.
+
 ## What a pass doesn’t mean
 
 This is a file check, not a test install. It can’t guarantee that your device will accept the APK, that the file came from a trustworthy source, or that the app will preserve your data. It’s for standalone, single-signer APKs. Split installs, signer rotation, and extended version codes are outside its scope. A verified APK with multiple signers is reported as unsupported (`unsupported_signers`, exit 2), not as an invalid signature.
