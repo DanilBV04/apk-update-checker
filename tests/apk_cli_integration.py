@@ -378,6 +378,36 @@ def exercise(root, build_tools, android_jar, *, checker, demo=False):
     if (result.returncode, json.loads(result.stdout).get("reason")) != (2, "version_name_unknown"):
         raise RuntimeError("Reading an absent APK version name did not return unknown.")
     print("PASS: signed literal version name, exact mismatch, and missing name")
+
+    allow_policy = root / "Allow policy.json"
+    allow_policy.write_text('{"allowed_permissions":["android.permission.RECORD_AUDIO"]}', encoding="utf-8")
+    _, report = compare(checker, root, build_tools, "unlisted permission already present in baseline",
+                        root / "permissions-before.apk", root / "permissions-after.apk",
+                        (1, "refused", "unlisted_permissions"), ["--policy", allow_policy])
+    if report.get("unlisted_permissions") != ["android.permission.INTERNET"]:
+        raise RuntimeError(f"Incorrect unlisted permissions: {report}")
+
+    def inspect_allowlist(path, expected, options=()):
+        result = run([*checker, "--inspect", path, "--build-tools", build_tools,
+                      "--policy", allow_policy, "--json", *options], root)
+        report = json.loads(result.stdout)
+        if (result.returncode, report.get("reason")) != expected:
+            raise RuntimeError(f"Permission allowlist returned an unexpected verdict: {report}")
+        return report
+
+    allow_policy.write_text('{"allowed_permissions":[]}', encoding="utf-8")
+    inspect_allowlist(newer, (0, "apk_inspected"))
+    report = inspect_allowlist(root / "permissions-after.apk", (1, "unlisted_permissions"))
+    if report.get("unlisted_permissions") != ["android.permission.INTERNET", "android.permission.RECORD_AUDIO"]:
+        raise RuntimeError(f"Empty allowlist did not require zero permissions: {report}")
+    allow_policy.write_text(
+        '{"allowed_permissions":["android.permission.INTERNET","android.permission.RECORD_AUDIO"]}',
+        encoding="utf-8",
+    )
+    inspect_allowlist(root / "permissions-after.apk", (0, "apk_inspected"))
+    inspect_allowlist(root / "permissions-after.apk", (1, "forbidden_permissions"),
+                      ["--deny-permission", "android.permission.INTERNET"])
+    print("PASS: exact permission allowlist, empty allowlist, and explicit deny precedence")
     compare(checker, root, build_tools, "higher minimum Android API is refused",
             installed, newer, (1, "refused", "minimum_sdk_increased"), ["--reject-min-sdk-increase"])
     compare(checker, root, build_tools, "unchanged minimum Android API passes",

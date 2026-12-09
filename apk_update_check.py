@@ -76,6 +76,7 @@ class Result:
     removed_permissions: tuple[str, ...] | None = None
     unapproved_permissions: tuple[str, ...] | None = None
     forbidden_permissions: tuple[str, ...] | None = None
+    unlisted_permissions: tuple[str, ...] | None = None
     declared_permissions: tuple[str, ...] | None = None
     apk_size_bytes: int | None = None
     apk_version_name: str | None = None
@@ -551,6 +552,22 @@ def report_declared_permissions(result: Result) -> Result:
     return replace(result, declared_permissions=apk.declared_permissions)
 
 
+def check_allowed_permissions(result: Result, allowed: set[str] | None) -> Result:
+    apk = result.candidate
+    # An explicitly empty allowlist requires an APK with no declarations.
+    if allowed is None or result.status != "pass" or apk is None:
+        return result
+    if apk.declared_permissions is None:
+        return replace(result, status="unknown", reason="permissions_unknown",
+                       message="Could not read the APK's declared permission names.")
+    unlisted = tuple(sorted(set(apk.declared_permissions) - allowed))
+    if unlisted:
+        return replace(result, status="refused", reason="unlisted_permissions",
+                       message="The APK declares permissions not listed in the release policy.",
+                       unlisted_permissions=unlisted)
+    return result
+
+
 def check_forbidden_permissions(result: Result, denied: set[str] | None) -> Result:
     apk = result.candidate
     if not denied or result.status != "pass" or apk is None:
@@ -635,6 +652,7 @@ def check_pair(
     show_permission_changes: bool = False, allowed_added_permissions: set[str] | None = None,
     reject_min_sdk_increase: bool = False, reject_native_abi_loss: bool = False,
     denied_permissions: set[str] | None = None, show_permissions: bool = False,
+    allowed_permissions: set[str] | None = None,
     max_apk_bytes: int | None = None, expected_version_name: str | None = None,
 ) -> Result:
     before = after = None
@@ -682,6 +700,7 @@ def check_pair(
             result = check_version_name(result, expected_version_name)
             result = check_apk_size(result, max_apk_bytes)
             result = check_forbidden_permissions(result, denied_permissions)
+            result = check_allowed_permissions(result, allowed_permissions)
             if show_permissions:
                 result = report_declared_permissions(result)
             if result.status == "pass":
@@ -751,6 +770,7 @@ def inspect_single(
     show_sha256: bool = False, minimum_target_sdk: int | None = None,
     reject_debuggable: bool = False, require_modern_signature: bool = False, reject_test_only: bool = False,
     denied_permissions: set[str] | None = None, show_permissions: bool = False,
+    allowed_permissions: set[str] | None = None,
     max_apk_bytes: int | None = None, expected_version_name: str | None = None,
 ) -> Result:
     side = "APK"
@@ -800,6 +820,7 @@ def inspect_single(
     outcome = check_version_name(outcome, expected_version_name)
     outcome = check_apk_size(outcome, max_apk_bytes)
     outcome = check_forbidden_permissions(outcome, denied_permissions)
+    outcome = check_allowed_permissions(outcome, allowed_permissions)
     if show_permissions:
         outcome = report_declared_permissions(outcome)
     return replace(outcome, apk_sha256=digest) if show_sha256 and outcome.status == "pass" else outcome
@@ -817,19 +838,20 @@ def apk_size_limit(value: str) -> int:
     return int(value)
 
 
-def permission_list(value: list[object]) -> list[str]:
+def permission_list(value: list[object], *, allow_empty: bool = False) -> list[str]:
     names = []
     for item in value:
         if not isinstance(item, str):
             raise argparse.ArgumentTypeError("expected an array of exact Android permission names")
         names.append(permission_name(item))
-    if not names:
+    if not names and not allow_empty:
         raise argparse.ArgumentTypeError("expected at least one permission name")
     return names
 
 
 POLICY_FIELDS = {
     "deny_permission": (list, permission_list),
+    "allowed_permissions": (list, lambda value: permission_list(value, allow_empty=True)),
     "expected_package": (str, expected_package),
     "expected_signer_sha256": (str, expected_signer_fingerprint),
     "minimum_target_sdk": (int, lambda value: api_level(str(value))),
@@ -892,6 +914,7 @@ def apply_policy(parser: argparse.ArgumentParser, args: argparse.Namespace) -> N
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
+    p.set_defaults(allowed_permissions=None)  # This allowlist comes only from a policy file.
     p.add_argument("installed", nargs="?", type=Path, help="APK corresponding to the installed build")
     p.add_argument("candidate", nargs="?", type=Path, help="newer APK to check")
     p.add_argument("--build-tools", type=Path, help="directory containing aapt and lib/apksigner.jar")
@@ -1021,6 +1044,7 @@ def main(argv: list[str] | None = None) -> int:
             minimum_target_sdk=args.minimum_target_sdk, reject_debuggable=args.reject_debuggable,
             require_modern_signature=args.require_modern_signature, reject_test_only=args.reject_test_only,
             denied_permissions=set(args.deny_permission or ()), show_permissions=args.show_permissions,
+            allowed_permissions=None if args.allowed_permissions is None else set(args.allowed_permissions),
             max_apk_bytes=args.max_apk_bytes, expected_version_name=args.expected_version_name,
         )
     else:
@@ -1039,6 +1063,8 @@ def main(argv: list[str] | None = None) -> int:
                              reject_min_sdk_increase=args.reject_min_sdk_increase,
                              reject_native_abi_loss=args.reject_native_abi_loss,
                              denied_permissions=set(args.deny_permission or ()), show_permissions=args.show_permissions,
+                             allowed_permissions=(None if args.allowed_permissions is None
+                                                  else set(args.allowed_permissions)),
                              max_apk_bytes=args.max_apk_bytes, expected_version_name=args.expected_version_name,
                              show_permission_changes=args.show_permission_changes,
                              allowed_added_permissions=(set(args.allow_added_permission or ())
@@ -1047,7 +1073,7 @@ def main(argv: list[str] | None = None) -> int:
         report = asdict(outcome)
         for field in ("apk_sha256", "installed_apk_sha256", "candidate_apk_sha256",
                       "added_permissions", "removed_permissions", "unapproved_permissions", "forbidden_permissions",
-                      "declared_permissions", "apk_size_bytes", "apk_version_name"):
+                      "declared_permissions", "apk_size_bytes", "apk_version_name", "unlisted_permissions"):
             if report[field] is None:
                 report.pop(field)
         for side in ("installed", "candidate"):
@@ -1073,6 +1099,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"APK file size: {outcome.apk_size_bytes} bytes")
         if outcome.declared_permissions is not None:
             print("Declared permissions: " + (", ".join(outcome.declared_permissions) or "none"))
+        if outcome.unlisted_permissions:
+            print("Unlisted declared permissions: " + ", ".join(outcome.unlisted_permissions))
         if outcome.forbidden_permissions:
             print("Forbidden declared permissions: " + ", ".join(outcome.forbidden_permissions))
         before, after = outcome.installed, outcome.candidate
