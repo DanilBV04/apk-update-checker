@@ -483,6 +483,27 @@ class CheckerTests(unittest.TestCase):
                 self.assertEqual(check.sdk_commands(None)[0], [str(custom / exe)])
                 self.assertEqual(check.sdk_commands(expected)[0], [str(expected / exe)])
 
+    def test_macos_home_sdk_and_java_discovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            tools = home / "Library" / "Android" / "sdk" / "build-tools" / "36.0.0"
+            (tools / "lib").mkdir(parents=True)
+            aapt = tools / ("aapt.exe" if os.name == "nt" else "aapt")
+            aapt.touch()
+            signer = tools / "lib" / "apksigner.jar"
+            signer.touch()
+            java_home = home / "Test JDK" / "Contents" / "Home"
+            java = java_home / "bin" / ("java.exe" if os.name == "nt" else "java")
+            java.parent.mkdir(parents=True)
+            java.touch()
+            with patch.object(Path, "home", return_value=home), \
+                 patch.object(check.sys, "platform", "darwin"), \
+                 patch.object(check.shutil, "which", return_value=None), \
+                 patch.dict(os.environ, {"JAVA_HOME": str(java_home)}, clear=True):
+                aapt_command, signer_command = check.sdk_commands(None)
+            self.assertEqual(aapt_command, [str(aapt.resolve())])
+            self.assertEqual(signer_command, [str(java.resolve()), "-jar", str(signer.resolve())])
+
     def test_auto_sdk_discovery_skips_unreadable_roots_in_priority_order(self):
         exe = "aapt.exe" if os.name == "nt" else "aapt"
         with tempfile.TemporaryDirectory() as tmp:
