@@ -709,6 +709,64 @@ def timeout_seconds(value: str) -> int:
     return int(value)
 
 
+POLICY_FIELDS = {
+    "expected_package": (str, expected_package),
+    "expected_signer_sha256": (str, expected_signer_fingerprint),
+    "minimum_target_sdk": (int, lambda value: api_level(str(value))),
+    "reject_debuggable": (bool, bool),
+    "reject_test_only": (bool, bool),
+    "require_modern_signature": (bool, bool),
+    "reject_min_sdk_increase": (bool, bool),
+    "reject_native_abi_loss": (bool, bool),
+}
+MAX_POLICY_BYTES = 64 * 1024
+
+
+def unique_policy_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate policy key")
+        result[key] = value
+    return result
+
+
+def apply_policy(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    if args.check_setup:
+        parser.error("--check-setup does not take --policy")
+    try:
+        with args.policy.open("rb") as source:
+            payload = source.read(MAX_POLICY_BYTES + 1)
+    except OSError:
+        parser.error("--policy could not be read")
+    if len(payload) > MAX_POLICY_BYTES:
+        parser.error("--policy must be at most 64 KiB")
+    try:
+        policy = json.loads(payload.decode("utf-8"), object_pairs_hook=unique_policy_keys)
+    except (ValueError, RecursionError):
+        parser.error("--policy must contain valid UTF-8 JSON without duplicate keys")
+    if not isinstance(policy, dict) or not policy:
+        parser.error("--policy must contain a non-empty JSON object")
+    if policy.keys() - POLICY_FIELDS.keys():
+        parser.error("--policy contains an unknown key")
+
+    for key, value in policy.items():
+        expected_type, validate = POLICY_FIELDS[key]
+        direct = getattr(args, key)
+        if type(value) is not expected_type:
+            parser.error(f"--policy field {key} must be of type {expected_type.__name__}")
+        try:
+            parsed = validate(value)
+        except argparse.ArgumentTypeError as exc:
+            parser.error(f"--policy field {key}: {exc}")
+        if expected_type is bool:
+            setattr(args, key, direct or parsed)
+        elif direct is None or direct == parsed:
+            setattr(args, key, parsed)
+        else:
+            parser.error(f"--policy field {key} conflicts with --{key.replace('_', '-')}")
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("installed", nargs="?", type=Path, help="APK corresponding to the installed build")
@@ -755,9 +813,12 @@ def main(argv: list[str] | None = None) -> int:
                    help="supply an ABI supported by the device (repeat to supply several)")
     p.add_argument("--tool-timeout", type=timeout_seconds, metavar="SECONDS",
                    help="limit each APK tool invocation (1–600 seconds; default: 60)")
+    p.add_argument("--policy", type=Path, metavar="JSON", help="apply a reusable release policy from a JSON file")
     p.add_argument("--json", action="store_true", help="machine-readable result")
     p.add_argument("--version", action="version", version=VERSION)
     args = p.parse_args(argv)
+    if args.policy is not None:
+        apply_policy(p, args)
     if args.reject_native_abi_loss and (args.check_setup or args.inspect is not None):
         p.error("--reject-native-abi-loss requires two APKs")
     if args.reject_min_sdk_increase and (args.check_setup or args.inspect is not None):
