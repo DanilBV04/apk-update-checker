@@ -999,6 +999,26 @@ class CheckerTests(unittest.TestCase):
             with self.assertRaisesRegex(ArgumentTypeError, "1 MiB"):
                 check.load_checksum_file(manifest, "new.apk")
 
+    def test_checksum_output_basename_rejects_ambiguous_lines(self):
+        self.assertEqual(check.checksum_output_basename("Café build.APK"), "Café build.APK")
+        for name in ("", "x\\y.apk", "x/y.apk", "x\ny.apk", "x\ry.apk", "x\u2028y.apk", "x\ty.apk"):
+            with self.subTest(name=name), self.assertRaises(ArgumentTypeError):
+                check.checksum_output_basename(name)
+
+    def test_checksum_output_requires_inspection_and_exclusive_output_mode(self):
+        for args in (
+            ["old.apk", "new.apk", "--emit-sha256sum"],
+            ["--inspect", "new.apk", "--emit-sha256sum", "--json"],
+            ["--check-setup", "--emit-sha256sum"],
+        ):
+            with self.subTest(args=args), patch.object(check, "inspect_single") as inspect, \
+                 contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()) as output, \
+                 self.assertRaises(SystemExit) as caught:
+                check.main(args)
+            self.assertEqual(caught.exception.code, 2)
+            self.assertEqual(output.getvalue(), "")
+            inspect.assert_not_called()
+
     def test_missing_apk_does_not_run_tools(self):
         with patch.object(check.subprocess, "run") as run, self.assertRaises(check.InspectionError):
             check.inspect(Path("nonexistent.apk"), (["aapt"], ["apksigner"]))

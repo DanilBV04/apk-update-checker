@@ -99,6 +99,27 @@ duplicate matches are usage errors. The checker doesn't open any other
 filenames listed in the manifest. Use a checksum file you already trust:
 a file from an untrusted source is not proof of authenticity.
 
+### Create a checksum file for a verified release
+
+```sh
+apk-update-check --inspect "release candidate.apk" --emit-sha256sum > SHA256SUMS
+apk-update-check --inspect "release candidate.apk" --checksum-file SHA256SUMS
+```
+
+The first command writes one UTF-8 GNU binary-mode checksum line for the
+bytes that passed inspection. It uses the original basename, not a full
+path. It accepts spaces and printable Unicode, but rejects control
+characters, slashes, and backslashes in the basename. On failure no
+checksum is printed, diagnostics go to stderr, and the exit status is
+nonzero. Check that status before publishing a redirected checksum file.
+Use a shell that preserves UTF-8 when redirecting, such as PowerShell 7.4+
+or a POSIX shell.
+
+A checksum you generate does not establish where an APK came from. For a
+release, consider pinning a trusted signing fingerprint with
+`--expected-signer-sha256`, and distribute the checksum file through a
+trusted channel.
+
 ### Check that you picked the intended app
 
 Two APKs can match each other but still belong to the wrong app. If you know the intended Android application ID, require it explicitly:

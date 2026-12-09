@@ -393,6 +393,28 @@ def exercise(root, build_tools, android_jar, *, checker, demo=False):
         raise RuntimeError(f"Expected checksum-file mismatch before inspection: {report}")
     print("PASS: trusted checksum file for comparison and single-file inspection")
 
+    aggregate = root / "emitted.sha256"
+    emitted = run([*checker, "--inspect", named_candidate, "--build-tools", build_tools,
+                   "--emit-sha256sum", "--expected-version-code", "8"], root)
+    digest = hashlib.sha256(named_candidate.read_bytes()).hexdigest()
+    if (emitted.returncode, emitted.stdout, emitted.stderr) != (0, f"{digest} *{named_candidate.name}\n", ""):
+        raise RuntimeError(f"Incorrect checksum output: {emitted}")
+    aggregate.write_text(emitted.stdout, encoding="utf-8")
+    roundtrip = run([*checker, "--inspect", named_candidate, "--build-tools", build_tools,
+                     "--checksum-file", aggregate, "--json"], root)
+    if (roundtrip.returncode, json.loads(roundtrip.stdout).get("reason")) != (0, "apk_inspected"):
+        raise RuntimeError(f"Emitted checksum did not round-trip: {roundtrip}")
+    for path, opts, code, message in (
+        (root / "newer-unsigned.apk", [], 1, "REFUSED"),
+        (root / "missing.apk", [], 2, "UNKNOWN"),
+        (named_candidate, ["--expected-version-code", "9"], 1, "REFUSED"),
+    ):
+        rejected = run([*checker, "--inspect", path, "--build-tools", build_tools,
+                        "--emit-sha256sum", *opts], root)
+        if rejected.returncode != code or rejected.stdout or message not in rejected.stderr:
+            raise RuntimeError(f"Unverified APK should not emit checksum output: {rejected}")
+    print("PASS: verified checksum emission, round-trip, and silent stdout on failures")
+
     _, report = compare(checker, root, build_tools, "signed literal version name matches",
                         installed, newer, (0, "pass", "file_checks_passed"),
                         ["--expected-version-name", "1.4.0 RC 1", "--expected-version-code", "8"])
