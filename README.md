@@ -133,6 +133,19 @@ In a release script, add `--expected-version-code 42` to check that the candidat
 
 Use `--expected-installed-version-code 41` when you also know the baseline build number. This checks the first APK, not the device, and refuses a different baseline with `unexpected_installed_version_code`. You can combine both version flags to check an exact 41 → 42 upgrade.
 
+### Check the user-facing version name
+
+```sh
+apk-update-check --inspect release.apk --expected-version-code 42 --expected-version-name "1.4.0"
+```
+
+The version name is the release label; the numeric version code controls update
+ordering. The expected name matches the candidate's literal manifest value
+exactly, including case and spaces. Resource-based names or unreadable values
+return `unknown`; the checker does not try to predict a localized label on a
+device. The optional JSON field `apk_version_name` reports the literal value
+when the check reaches it.
+
 ### Check a device’s Android API level
 
 If you know the device’s Android API level, pass the integer with `--device-api`:

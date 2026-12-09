@@ -56,14 +56,15 @@ def build_fixtures(root, aapt, signer, keytool, android_jar, *, demo=False):
             root,
         )
 
-    def build(name, version, alias=None, package="org.example.apkchecker", major="", split="", min_sdk=24, native_abi=None, debuggable=False, signing_options=(), test_only=False, permissions=()):
+    def build(name, version, alias=None, package="org.example.apkchecker", major="", split="", min_sdk=24, native_abi=None, debuggable=False, signing_options=(), test_only=False, permissions=(), version_name=None):
         debug = ' android:debuggable="true"' if debuggable else ''
         test_flag = ' android:testOnly="true"' if test_only else ''
         declarations = ''.join(f'  <uses-permission android:name="{item}"/>\n' for item in permissions)
+        name_attr = f' android:versionName="{version_name}"' if version_name is not None else ''
         manifest = root / "AndroidManifest.xml"
         manifest.write_text(
             '<manifest xmlns:android="http://schemas.android.com/apk/res/android"'
-            f' package="{package}" android:versionCode="{version}"{major}{split}>\n'
+            f' package="{package}" android:versionCode="{version}"{name_attr}{major}{split}>\n'
             f'  <uses-sdk android:minSdkVersion="{min_sdk}" android:targetSdkVersion="28"/>\n'
             f'{declarations}  <application android:hasCode="false"{debug}{test_flag}/>\n'
             '</manifest>\n',
@@ -86,7 +87,7 @@ def build_fixtures(root, aapt, signer, keytool, android_jar, *, demo=False):
         return output
 
     installed = build("installed", 7, "first")
-    newer = build("newer", 8, "first", min_sdk=28)
+    newer = build("newer", 8, "first", min_sdk=28, version_name="1.4.0 RC 1")
     pairs = [
         ("newer with same signer", installed, newer, (0, "pass", "file_checks_passed")),
         ("different signer", installed, build("other-signer", 8, "second"),
@@ -363,6 +364,20 @@ def exercise(root, build_tools, android_jar, *, checker, demo=False):
     if (result.returncode, report.get("reason"), report.get("apk_size_bytes")) != (1, "apk_too_large", apk_length):
         raise RuntimeError(f"Expected size refusal on the verified snapshot: {report}")
     print("PASS: maximum APK size at boundary and for a larger signed APK")
+
+    _, report = compare(checker, root, build_tools, "signed literal version name matches",
+                        installed, newer, (0, "pass", "file_checks_passed"),
+                        ["--expected-version-name", "1.4.0 RC 1", "--expected-version-code", "8"])
+    if report.get("apk_version_name") != "1.4.0 RC 1":
+        raise RuntimeError(f"Expected the exact candidate version name: {report}")
+    compare(checker, root, build_tools, "correct version code but wrong version name",
+            installed, newer, (1, "refused", "unexpected_version_name"),
+            ["--expected-version-name", "1.4.0 rc 1", "--expected-version-code", "8"])
+    result = run([*checker, "--inspect", installed, "--build-tools", build_tools,
+                  "--expected-version-name", "1.4.0", "--json"], root)
+    if (result.returncode, json.loads(result.stdout).get("reason")) != (2, "version_name_unknown"):
+        raise RuntimeError("Reading an absent APK version name did not return unknown.")
+    print("PASS: signed literal version name, exact mismatch, and missing name")
     compare(checker, root, build_tools, "higher minimum Android API is refused",
             installed, newer, (1, "refused", "minimum_sdk_increased"), ["--reject-min-sdk-increase"])
     compare(checker, root, build_tools, "unchanged minimum Android API passes",

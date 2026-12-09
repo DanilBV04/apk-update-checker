@@ -912,6 +912,30 @@ class CheckerTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ArgumentTypeError):
                 check.apk_size_limit(value)
 
+    def test_literal_manifest_version_name(self):
+        literal = '    A: android:versionName(0x0101021c)="2.0 RC 1" (Raw: "2.0 RC 1")'
+        root = "  E: manifest (line=1)\n"
+        child = "    E: application (line=2)\n"
+        self.assertEqual(check.parse_version_name(root + literal + "\n" + child), "2.0 RC 1")
+        for attrs in (
+            literal + "\n" + literal,
+            '    A: android:versionName(0x0101021c)=@0x7f010000',
+            '    A: android:versionName(0x0101021c)="2.0" (Raw: "3.0")',
+            '    A: android:versionName(0x0101021c)=""',
+            child + "  " + literal,
+        ):
+            with self.subTest(attrs=attrs):
+                self.assertIsNone(check.parse_version_name(root + attrs))
+
+    def test_release_version_name_is_not_the_numeric_version_code(self):
+        candidate = check.replace(self.same_signer, version_name="2.0 RC 1")
+        outcome = check.Result("pass", "ok", "passed", candidate=candidate)
+        self.assertEqual(check.check_version_name(outcome, "2.0 RC 1").apk_version_name, "2.0 RC 1")
+        mismatch = check.check_version_name(outcome, "2.0 rc 1")
+        self.assertEqual((mismatch.status, mismatch.reason), ("refused", "unexpected_version_name"))
+        unknown = check.check_version_name(check.replace(outcome, candidate=self.same_signer), "2.0")
+        self.assertEqual((unknown.status, unknown.reason), ("unknown", "version_name_unknown"))
+
     def test_missing_apk_does_not_run_tools(self):
         with patch.object(check.subprocess, "run") as run, self.assertRaises(check.InspectionError):
             check.inspect(Path("nonexistent.apk"), (["aapt"], ["apksigner"]))
