@@ -303,6 +303,23 @@ not an empty list. With two APKs, the inventory describes the candidate.
 Use `--show-permission-changes` to see the difference from the previous build.
 Neither report describes permissions granted on a device.
 
+### Allow only reviewed permissions
+
+In a release policy, list the manifest permission names that the candidate
+may declare:
+
+```json
+{"allowed_permissions": ["android.permission.INTERNET"]}
+```
+
+This is an allowlist, not a list of required permissions. It refuses any
+unlisted declaration, even if the older APK already declared it. It also
+works with `--inspect`, without an older APK. Use
+`"allowed_permissions": []` to require no declarations at all, or omit the
+key to leave this check off. An explicit `deny_permission` in the policy
+or `--deny-permission` on the command line still takes precedence. This
+checks exact, case-sensitive manifest names and not runtime grants.
+
 ### Forbid a permission even without a baseline
 
 If your app should never request a permission, check for it directly:

@@ -936,6 +936,35 @@ class CheckerTests(unittest.TestCase):
         unknown = check.check_version_name(check.replace(outcome, candidate=self.same_signer), "2.0")
         self.assertEqual((unknown.status, unknown.reason), ("unknown", "version_name_unknown"))
 
+    def test_permission_allowlist_distinguishes_omitted_empty_and_unreadable(self):
+        candidate = check.replace(self.same_signer, declared_permissions=("android.permission.INTERNET",))
+        result = check.Result("pass", "ok", "passed", candidate=candidate)
+        self.assertIs(check.check_allowed_permissions(result, None), result)
+        self.assertIs(check.check_allowed_permissions(
+            result, {"android.permission.INTERNET", "android.permission.CAMERA"}), result)
+        refused = check.check_allowed_permissions(result, set())
+        self.assertEqual((refused.status, refused.reason, refused.unlisted_permissions),
+                         ("refused", "unlisted_permissions", ("android.permission.INTERNET",)))
+        unknown = check.check_allowed_permissions(check.replace(result, candidate=self.same_signer), set())
+        self.assertEqual((unknown.status, unknown.reason), ("unknown", "permissions_unknown"))
+
+    def test_permission_allowlist_policy_preserves_empty_array(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            policy = Path(tmp) / "policy.json"
+            policy.write_text('{"allowed_permissions":[]}', encoding="utf-8")
+            with patch.object(check, "inspect_single", return_value=check.Result("pass", "ok", "pass")) as inspect, \
+                 contextlib.redirect_stdout(io.StringIO()):
+                rc = check.main(["--inspect", "new.apk", "--policy", str(policy)])
+            self.assertEqual(rc, 0)
+            self.assertEqual(inspect.call_args.kwargs["allowed_permissions"], set())
+            for value in ("null", '["android.permission.*"]', "[true]"):
+                policy.write_text('{"allowed_permissions":' + value + '}', encoding="utf-8")
+                with self.subTest(value=value), contextlib.redirect_stderr(io.StringIO()) as error, \
+                     self.assertRaises(SystemExit) as caught:
+                    check.main(["--validate-policy", str(policy)])
+                self.assertIn("allowed_permissions", error.getvalue())
+                self.assertEqual(caught.exception.code, 2)
+
     def test_missing_apk_does_not_run_tools(self):
         with patch.object(check.subprocess, "run") as run, self.assertRaises(check.InspectionError):
             check.inspect(Path("nonexistent.apk"), (["aapt"], ["apksigner"]))
