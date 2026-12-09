@@ -172,6 +172,8 @@ Add `--reject-debuggable` to refuse a candidate or single inspected APK whose ma
 
 ### Optional: require modern APK signing
 
+Use `--reject-test-only` to refuse a candidate or single inspected APK whose manifest marks it as test-only. This is separate from `--reject-debuggable`: a signed, non-debuggable APK can still be marked test-only. Under the flag, a test-only APK returns `test_only_apk`, and JSON also reports `test_only` (`true`, `false`, or `null` if unknown).
+
 Use `--require-modern-signature` if your release policy requires a verified APK Signature Scheme v2, v3, or v3.1 signature. It applies to the candidate or a single inspected APK. A valid v1-only signature does not meet that policy, and a verifier that reports no scheme evidence cannot pass it. This checks the signature format, not who controls the signing key. With the flag, JSON includes `signature_schemes` for inspected APKs.
 
 ### Optional: install the command from source

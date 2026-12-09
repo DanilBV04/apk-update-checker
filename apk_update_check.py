@@ -52,6 +52,7 @@ class Apk:
     target_sdk: int | None = None
     debuggable: bool | None = None
     signature_schemes: tuple[str, ...] | None = None
+    test_only: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -130,6 +131,25 @@ def check_manifest_tree(output: str) -> None:
                 if re.search(r"android:(?:isSplitRequired|isFeatureSplit)(?:\(|=)", line):
                     raise UnsupportedSplit("This APK depends on splits; provide one standalone APK per version.")
                 raise InspectionError("Extended version codes are not supported.")
+
+
+def parse_test_only(output: str) -> bool | None:
+    lines = output.splitlines()
+    apps = [i for i, line in enumerate(lines) if re.fullmatch(r"\s*E: application(?:\s+.*)?", line)]
+    if len(apps) != 1:
+        return None
+    attrs = []
+    for line in lines[apps[0] + 1:]:
+        if not line.lstrip().startswith("A: "):
+            break
+        if re.match(r"\s*A: android:testOnly(?:\(|=)", line):
+            attrs.append(line)
+    if not attrs:
+        return False
+    if len(attrs) != 1:
+        return None
+    value = re.search(r"=\(type 0x12\)0x([0-9a-fA-F]+)(?:\s|$)", attrs[0])
+    return bool(int(value[1], 16)) if value else None
 
 
 def parse_signer(output: str) -> str:
@@ -283,7 +303,8 @@ def inspect_with_tools(path: Path, commands: tuple[list[str], list[str]], tool_t
             raise InspectionError(f"{label} could not verify the input.")
         return p.stdout
 
-    check_manifest_tree(run([*aapt, "dump", "xmltree", apk, "AndroidManifest.xml"], "Manifest reader"))
+    manifest = run([*aapt, "dump", "xmltree", apk, "AndroidManifest.xml"], "Manifest reader")
+    check_manifest_tree(manifest)
     badging = run([*aapt, "dump", "badging", apk], "APK metadata reader")
     application_id, version = parse_badging(badging)
     verification = run([*signer, "verify", "--verbose", "--print-certs", apk], "APK signature verifier", True)
@@ -291,7 +312,7 @@ def inspect_with_tools(path: Path, commands: tuple[list[str], list[str]], tool_t
     return Apk(application_id, version, certificate, parse_min_sdk(badging),
                read_native_abis(path), parse_target_sdk(badging),
                any(line.strip() == "application-debuggable" for line in badging.splitlines()),
-               parse_signature_schemes(verification))
+               parse_signature_schemes(verification), parse_test_only(manifest))
 
 
 def compare(installed: Apk, candidate: Apk) -> Result:
@@ -400,7 +421,7 @@ def checksum_failure(error: ChecksumMismatch | ChecksumUnavailable, label: str) 
 def check_device_requirements(
     result: Result, device_api: int | None, device_abis: list[str] | None,
     minimum_target_sdk: int | None = None, reject_debuggable: bool = False,
-    require_modern_signature: bool = False,
+    require_modern_signature: bool = False, reject_test_only: bool = False,
 ) -> Result:
     apk = result.candidate
     if result.status != "pass" or apk is None:
@@ -427,6 +448,13 @@ def check_device_requirements(
         if apk.debuggable:
             return replace(result, status="refused", reason="debuggable_apk",
                            message="The APK enables application debugging. Use a non-debuggable build.")
+    if reject_test_only:
+        if apk.test_only is None:
+            return replace(result, status="unknown", reason="test_only_unknown",
+                           message="Could not determine whether the APK is marked test-only.")
+        if apk.test_only:
+            return replace(result, status="refused", reason="test_only_apk",
+                           message="The APK is marked test-only. Use a standard distributable build.")
     if require_modern_signature:
         if apk.signature_schemes is None:
             return replace(result, status="unknown", reason="signature_scheme_unknown",
@@ -455,7 +483,7 @@ def check_pair(
     *, tool_timeout: int = 60, expected_installed_sha256: str | None = None,
     expected_installed_version_code: int | None = None,
     show_sha256: bool = False, minimum_target_sdk: int | None = None,
-    reject_debuggable: bool = False, require_modern_signature: bool = False,
+    reject_debuggable: bool = False, require_modern_signature: bool = False, reject_test_only: bool = False,
 ) -> Result:
     before = after = None
     installed_digest = candidate_digest = None
@@ -498,7 +526,7 @@ def check_pair(
                               f"The candidate has version code {after.version_code}; "
                               f"the expected version code is {expected_version_code}.", before, after)
             result = check_device_requirements(result, device_api, device_abis, minimum_target_sdk,
-                                               reject_debuggable, require_modern_signature)
+                                               reject_debuggable, require_modern_signature, reject_test_only)
             if result.status == "pass":
                 if show_sha256:
                     result = replace(result, installed_apk_sha256=installed_digest,
@@ -529,7 +557,7 @@ def inspect_single(
     expected_version_code: int | None = None, tool_timeout: int = 60,
     device_api: int | None = None, device_abis: list[str] | None = None,
     show_sha256: bool = False, minimum_target_sdk: int | None = None,
-    reject_debuggable: bool = False, require_modern_signature: bool = False,
+    reject_debuggable: bool = False, require_modern_signature: bool = False, reject_test_only: bool = False,
 ) -> Result:
     side = "APK"
     digest = None
@@ -572,7 +600,7 @@ def inspect_single(
         message = "APK SHA-256 matched. " + message
     result = Result("pass", "apk_inspected", message, candidate=apk)
     outcome = check_device_requirements(result, device_api, device_abis, minimum_target_sdk,
-                                        reject_debuggable, require_modern_signature)
+                                        reject_debuggable, require_modern_signature, reject_test_only)
     return replace(outcome, apk_sha256=digest) if show_sha256 and outcome.status == "pass" else outcome
 
 
@@ -610,6 +638,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="require the candidate or inspected APK to target at least this Android API level")
     p.add_argument("--reject-debuggable", action="store_true",
                    help="refuse an APK that enables application debugging (candidate or inspection)")
+    p.add_argument("--reject-test-only", action="store_true",
+                   help="refuse a test-only candidate or inspected APK")
     p.add_argument("--require-modern-signature", action="store_true",
                    help="require a verified v2, v3, or v3.1 signature on the candidate or inspected APK")
     p.add_argument("--device-abi", type=abi_name, action="append", metavar="ABI",
@@ -646,6 +676,8 @@ def main(argv: list[str] | None = None) -> int:
             p.error("--check-setup does not take --minimum-target-sdk")
         if args.reject_debuggable:
             p.error("--check-setup does not take --reject-debuggable")
+        if args.reject_test_only:
+            p.error("--check-setup does not take --reject-test-only")
         if args.require_modern_signature:
             p.error("--check-setup does not take --require-modern-signature")
         outcome = check_setup(args.build_tools)
@@ -659,7 +691,7 @@ def main(argv: list[str] | None = None) -> int:
             expected_version_code=args.expected_version_code, tool_timeout=args.tool_timeout or 60,
             device_api=args.device_api, device_abis=args.device_abi, show_sha256=args.show_sha256,
             minimum_target_sdk=args.minimum_target_sdk, reject_debuggable=args.reject_debuggable,
-            require_modern_signature=args.require_modern_signature,
+            require_modern_signature=args.require_modern_signature, reject_test_only=args.reject_test_only,
         )
     else:
         if args.installed is None or args.candidate is None:
@@ -673,7 +705,7 @@ def main(argv: list[str] | None = None) -> int:
                              expected_installed_version_code=args.expected_installed_version_code,
                              show_sha256=args.show_sha256, minimum_target_sdk=args.minimum_target_sdk,
                              reject_debuggable=args.reject_debuggable,
-                             require_modern_signature=args.require_modern_signature)
+                             require_modern_signature=args.require_modern_signature, reject_test_only=args.reject_test_only)
     if args.json:
         report = asdict(outcome)
         for field in ("apk_sha256", "installed_apk_sha256", "candidate_apk_sha256"):
@@ -686,6 +718,8 @@ def main(argv: list[str] | None = None) -> int:
                 report[side].pop("target_sdk")
             if not args.reject_debuggable:
                 report[side].pop("debuggable")
+            if not args.reject_test_only:
+                report[side].pop("test_only")
             if not args.require_modern_signature:
                 report[side].pop("signature_schemes")
         print(json.dumps(report, sort_keys=True))
