@@ -73,6 +73,7 @@ class Result:
     added_permissions: tuple[str, ...] | None = None
     removed_permissions: tuple[str, ...] | None = None
     unapproved_permissions: tuple[str, ...] | None = None
+    forbidden_permissions: tuple[str, ...] | None = None
 
 
 def parse_badging(output: str) -> tuple[str, int]:
@@ -478,6 +479,21 @@ def checksum_failure(error: ChecksumMismatch | ChecksumUnavailable, label: str) 
                   f"Could not copy and hash the {label}. Check file access and temporary disk space.")
 
 
+def check_forbidden_permissions(result: Result, denied: set[str] | None) -> Result:
+    apk = result.candidate
+    if not denied or result.status != "pass" or apk is None:
+        return result
+    if apk.declared_permissions is None:
+        return replace(result, status="unknown", reason="permissions_unknown",
+                       message="Could not read the APK's declared permission names.")
+    blocked = tuple(sorted(denied.intersection(apk.declared_permissions)))
+    if blocked:
+        return replace(result, status="refused", reason="forbidden_permissions",
+                       message="The APK declares permissions forbidden by the release rules.",
+                       forbidden_permissions=blocked)
+    return result
+
+
 def check_device_requirements(
     result: Result, device_api: int | None, device_abis: list[str] | None,
     minimum_target_sdk: int | None = None, reject_debuggable: bool = False,
@@ -546,6 +562,7 @@ def check_pair(
     reject_debuggable: bool = False, require_modern_signature: bool = False, reject_test_only: bool = False,
     show_permission_changes: bool = False, allowed_added_permissions: set[str] | None = None,
     reject_min_sdk_increase: bool = False, reject_native_abi_loss: bool = False,
+    denied_permissions: set[str] | None = None,
 ) -> Result:
     before = after = None
     installed_digest = candidate_digest = None
@@ -589,6 +606,7 @@ def check_pair(
                               f"the expected version code is {expected_version_code}.", before, after)
             result = check_device_requirements(result, device_api, device_abis, minimum_target_sdk,
                                                reject_debuggable, require_modern_signature, reject_test_only)
+            result = check_forbidden_permissions(result, denied_permissions)
             if result.status == "pass":
                 if reject_min_sdk_increase:
                     if before.min_sdk is None or after.min_sdk is None:
@@ -655,6 +673,7 @@ def inspect_single(
     device_api: int | None = None, device_abis: list[str] | None = None,
     show_sha256: bool = False, minimum_target_sdk: int | None = None,
     reject_debuggable: bool = False, require_modern_signature: bool = False, reject_test_only: bool = False,
+    denied_permissions: set[str] | None = None,
 ) -> Result:
     side = "APK"
     digest = None
@@ -700,6 +719,7 @@ def inspect_single(
     result = Result("pass", "apk_inspected", message, candidate=apk)
     outcome = check_device_requirements(result, device_api, device_abis, minimum_target_sdk,
                                         reject_debuggable, require_modern_signature, reject_test_only)
+    outcome = check_forbidden_permissions(outcome, denied_permissions)
     return replace(outcome, apk_sha256=digest) if show_sha256 and outcome.status == "pass" else outcome
 
 
@@ -709,7 +729,19 @@ def timeout_seconds(value: str) -> int:
     return int(value)
 
 
+def permission_list(value: list[object]) -> list[str]:
+    names = []
+    for item in value:
+        if not isinstance(item, str):
+            raise argparse.ArgumentTypeError("expected an array of exact Android permission names")
+        names.append(permission_name(item))
+    if not names:
+        raise argparse.ArgumentTypeError("expected at least one permission name")
+    return names
+
+
 POLICY_FIELDS = {
+    "deny_permission": (list, permission_list),
     "expected_package": (str, expected_package),
     "expected_signer_sha256": (str, expected_signer_fingerprint),
     "minimum_target_sdk": (int, lambda value: api_level(str(value))),
@@ -761,6 +793,8 @@ def apply_policy(parser: argparse.ArgumentParser, args: argparse.Namespace) -> N
             parser.error(f"--policy field {key}: {exc}")
         if expected_type is bool:
             setattr(args, key, direct or parsed)
+        elif expected_type is list:
+            setattr(args, key, [*(direct or []), *parsed])
         elif direct is None or direct == parsed:
             setattr(args, key, parsed)
         else:
@@ -777,6 +811,8 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--inspect", type=Path, metavar="APK", help="inspect a single APK without comparing an update")
     p.add_argument("--expected-sha256", type=expected_digest, metavar="HEX",
                    help="trusted SHA-256 checksum for the candidate or inspected APK (64 hexadecimal characters)")
+    p.add_argument("--deny-permission", metavar="NAME", type=permission_name, action="append",
+                   help="refuse any APK declaring this exact permission name (repeatable)")
     p.add_argument("--reject-added-permissions", action="store_true",
                    help="refuse a candidate declaring newly requested permission names")
     p.add_argument("--allow-added-permission", metavar="NAME", type=permission_name, action="append",
@@ -836,6 +872,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.expected_installed_version_code is not None and (args.check_setup or args.inspect is not None):
         p.error("--expected-installed-version-code is only for comparing two APKs")
     if args.check_setup:
+        if args.deny_permission:
+            p.error("--check-setup does not take --deny-permission")
         if args.tool_timeout is not None:
             p.error("--check-setup does not take --tool-timeout")
         if args.installed is not None or args.candidate is not None:
@@ -872,6 +910,7 @@ def main(argv: list[str] | None = None) -> int:
             device_api=args.device_api, device_abis=args.device_abi, show_sha256=args.show_sha256,
             minimum_target_sdk=args.minimum_target_sdk, reject_debuggable=args.reject_debuggable,
             require_modern_signature=args.require_modern_signature, reject_test_only=args.reject_test_only,
+            denied_permissions=set(args.deny_permission or ()),
         )
     else:
         if args.installed is None or args.candidate is None:
@@ -888,13 +927,14 @@ def main(argv: list[str] | None = None) -> int:
                              require_modern_signature=args.require_modern_signature, reject_test_only=args.reject_test_only,
                              reject_min_sdk_increase=args.reject_min_sdk_increase,
                              reject_native_abi_loss=args.reject_native_abi_loss,
+                             denied_permissions=set(args.deny_permission or ()),
                              show_permission_changes=args.show_permission_changes,
                              allowed_added_permissions=(set(args.allow_added_permission or ())
                                                         if args.reject_added_permissions else None))
     if args.json:
         report = asdict(outcome)
         for field in ("apk_sha256", "installed_apk_sha256", "candidate_apk_sha256",
-                      "added_permissions", "removed_permissions", "unapproved_permissions"):
+                      "added_permissions", "removed_permissions", "unapproved_permissions", "forbidden_permissions"):
             if report[field] is None:
                 report.pop(field)
         for side in ("installed", "candidate"):
@@ -912,6 +952,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, sort_keys=True))
     else:
         print(f"{outcome.status.upper()}: {outcome.message}")
+        if outcome.forbidden_permissions:
+            print("Forbidden declared permissions: " + ", ".join(outcome.forbidden_permissions))
         before, after = outcome.installed, outcome.candidate
         if outcome.reason == "apk_inspected" and after:
             print(f"{after.application_id} (version code {after.version_code})")
