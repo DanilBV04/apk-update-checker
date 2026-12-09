@@ -71,6 +71,24 @@ class CheckerTests(unittest.TestCase):
             self.assertEqual((rc, report["reason"]), expected)
             self.assertEqual(report["candidate"]["target_sdk"], target)
 
+    def test_native_abi_coverage_policy(self):
+        for before, after, expected in (
+            (("arm64-v8a", "x86_64"), ("arm64-v8a",), (1, "native_abi_lost")),
+            (("arm64-v8a",), ("arm64-v8a", "x86_64"), (0, "file_checks_passed")),
+            ((), ("arm64-v8a",), (1, "native_abi_restricted")),
+            (("arm64-v8a",), (), (0, "file_checks_passed")),
+            ((), (), (0, "file_checks_passed")),
+            (None, (), (2, "native_abis_unknown")),
+        ):
+            old = check.Apk("org.example.app", 7, "a" * 64, native_abis=before)
+            new = check.Apk("org.example.app", 8, "a" * 64, native_abis=after)
+            with self.subTest(before=before, after=after), patch.object(check, "sdk_commands"), \
+                 patch.object(check, "inspect", side_effect=[old, new]), \
+                 contextlib.redirect_stdout(io.StringIO()) as output:
+                rc = check.main(["old.apk", "new.apk", "--reject-native-abi-loss", "--json"])
+            report = json.loads(output.getvalue())
+            self.assertEqual((rc, report["reason"]), expected)
+
     def test_minimum_sdk_regression_policy(self):
         for before, after, expected in (
             (24, 28, (1, "minimum_sdk_increased")),
