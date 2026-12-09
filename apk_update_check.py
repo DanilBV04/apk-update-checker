@@ -1,7 +1,7 @@
 """Compare two local Android APK files without installing either one."""
 
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, replace
 import hashlib
 import json
@@ -28,6 +28,10 @@ class InspectionError(Exception):
 
 class Refused(InspectionError):
     """The supplied APK fails signature verification."""
+
+
+class ApkChanged(InspectionError):
+    """A local APK changed while readers were using it."""
 
 
 class ToolTimeout(InspectionError):
@@ -293,22 +297,42 @@ def needs_portable_apk_path(path: Path) -> bool:
     return os.name == "nt" and not str(path).isascii()
 
 
+def apk_file_stamp(path: Path) -> tuple[int, ...]:
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+@contextmanager
+def stable_apk(path: Path):
+    before = apk_file_stamp(path)
+    try:
+        yield
+    finally:
+        try:
+            after = apk_file_stamp(path)
+        except OSError:
+            raise ApkChanged("The APK disappeared or became unreadable during the check. Retry with a finished file.") from None
+        if after != before:
+            raise ApkChanged("The APK changed during the check. Retry with a finished file.") from None
+
+
 def inspect(path: Path, commands: tuple[list[str], list[str]], *, tool_timeout: int = 60) -> Apk:
     require_apk_extension(path)
     if not path.is_file():
         raise InspectionError("Provide an existing local .apk file.")
     path = path.resolve(strict=True)
-    if not needs_portable_apk_path(path):
-        return inspect_with_tools(path, commands, tool_timeout)
-    # Windows aapt can reject paths with non-ASCII characters. All readers
-    # inspect the same private copy using an ASCII filename in its own folder.
-    try:
-        with tempfile.TemporaryDirectory(prefix="apk-checker-path-") as folder:
-            copy = Path(folder) / "input.apk"
-            shutil.copyfile(path, copy)
-            return inspect_with_tools(copy, commands, tool_timeout, cwd=copy.parent)
-    except OSError:
-        raise InspectionError("Could not stage the APK for the Windows tools. Check temporary disk space.") from None
+    with stable_apk(path):
+        if not needs_portable_apk_path(path):
+            return inspect_with_tools(path, commands, tool_timeout)
+        # Windows aapt can reject paths with non-ASCII characters. All readers
+        # inspect the same private copy using an ASCII filename in its own folder.
+        try:
+            with tempfile.TemporaryDirectory(prefix="apk-checker-path-") as folder:
+                copy = Path(folder) / "input.apk"
+                shutil.copyfile(path, copy)
+                return inspect_with_tools(copy, commands, tool_timeout, cwd=copy.parent)
+        except OSError:
+            raise InspectionError("Could not stage the APK for the Windows tools. Check temporary disk space.") from None
 
 
 def inspect_with_tools(path: Path, commands: tuple[list[str], list[str]], tool_timeout: int,
@@ -419,7 +443,7 @@ def snapshot_candidate(candidate: Path, snapshot: Path) -> str:
     if not candidate.is_file():
         raise OSError("Expected a regular APK file")
     digest = hashlib.sha256()
-    with candidate.open("rb") as source, snapshot.open("wb") as copy:
+    with stable_apk(candidate), candidate.open("rb") as source, snapshot.open("wb") as copy:
         while chunk := source.read(1024 * 1024):
             digest.update(chunk)
             copy.write(chunk)
@@ -609,6 +633,8 @@ def check_pair(
             return result
     except (ChecksumMismatch, ChecksumUnavailable) as exc:
         return checksum_failure(exc, "installed APK" if side == "Installed APK" else "candidate APK")
+    except ApkChanged as exc:
+        return Result("unknown", "apk_changed", f"{side}: {exc}", before, after)
     except ToolTimeout as exc:
         return Result("unknown", "tool_timeout", f"{side}: {exc}", before, after)
     except UnsupportedSplit as exc:
@@ -645,6 +671,8 @@ def inspect_single(
             apk = inspect(path, commands, tool_timeout=tool_timeout)
     except (ChecksumMismatch, ChecksumUnavailable) as exc:
         return checksum_failure(exc, "APK")
+    except ApkChanged as exc:
+        return Result("unknown", "apk_changed", f"{side}: {exc}")
     except ToolTimeout as exc:
         return Result("unknown", "tool_timeout", f"{side}: {exc}")
     except UnsupportedSplit as exc:

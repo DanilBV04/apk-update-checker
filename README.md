@@ -216,6 +216,8 @@ For example, when the candidate doesn’t match the supplied checksum, the check
 }
 ```
 
+If a build is still replacing or writing an APK while the checker reads it, a detected file change returns `apk_changed` (exit `2`). Wait for the build to finish and retry. This checks file metadata during the read; it is not a guarantee that a path stays unchanged afterwards. Use a trusted checksum when you need to verify the exact build.
+
 APK inspection gives each Android tool invocation 60 seconds by default. If a large APK on slower storage needs longer, try `--tool-timeout 120` in compare or inspect mode (1–600 seconds). This limit applies to each tool call, not to the whole check or to hashing. A timeout returns `tool_timeout` (exit `2`); an incomplete check is never a pass.
 
 Argument errors are different: they exit `2` with usage text on standard error and no JSON on standard output, even with `--json`. A script should handle missing or malformed JSON as a failure to check, not as permission to install.
