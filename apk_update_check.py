@@ -478,6 +478,39 @@ def expected_package(value: str) -> str:
     return value
 
 
+def load_checksum_file(path: Path, apk_basename: str) -> str:
+    """Read one exact basename from a trusted GNU-style SHA256SUMS file."""
+    limit = 1024 * 1024
+    try:
+        if not path.is_file():
+            raise OSError
+        with path.open("rb") as source:
+            raw = source.read(limit + 1)
+    except OSError:
+        raise argparse.ArgumentTypeError("could not read a regular checksum file") from None
+    if len(raw) > limit:
+        raise argparse.ArgumentTypeError("checksum file exceeds the 1 MiB limit")
+    try:
+        lines = raw.decode("utf-8-sig").splitlines()
+    except UnicodeError:
+        raise argparse.ArgumentTypeError("checksum file must be UTF-8") from None
+    matches = []
+    for line in lines:
+        if not line.strip() or line.startswith("#"):
+            continue
+        entry = re.fullmatch(r"([0-9a-fA-F]{64}) [ *](.+)", line)
+        if entry is None:
+            raise argparse.ArgumentTypeError("expected GNU-style SHA-256 checksum lines")
+        digest, name = entry.groups()
+        if name == apk_basename:
+            matches.append(digest.lower())
+    if not matches:
+        raise argparse.ArgumentTypeError("checksum file has no exact entry for the APK basename")
+    if len(matches) != 1:
+        raise argparse.ArgumentTypeError("checksum file has duplicate entries for the APK basename")
+    return matches[0]
+
+
 def snapshot_candidate(candidate: Path, snapshot: Path) -> str:
     if not candidate.is_file():
         raise OSError("Expected a regular APK file")
@@ -947,6 +980,8 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--inspect", type=Path, metavar="APK", help="inspect a single APK without comparing an update")
     mode.add_argument("--validate-policy", type=Path, metavar="JSON",
                       help="check a release policy file without APK inputs or Android tools")
+    p.add_argument("--checksum-file", type=Path, metavar="SHA256SUMS",
+                   help="get the expected candidate or inspected APK checksum from a trusted checksum file")
     p.add_argument("--expected-sha256", type=expected_digest, metavar="HEX",
                    help="trusted SHA-256 checksum for the candidate or inspected APK (64 hexadecimal characters)")
     p.add_argument("--deny-permission", metavar="NAME", type=permission_name, action="append",
@@ -1006,6 +1041,23 @@ def main(argv: list[str] | None = None) -> int:
         args.policy = args.validate_policy
     if args.policy is not None:
         apply_policy(p, args)
+    if args.checksum_file is not None:
+        if args.check_setup:
+            p.error("--check-setup does not take --checksum-file")
+        if args.expected_sha256 is not None:
+            p.error("--checksum-file cannot be combined with --expected-sha256")
+        if args.inspect is not None:
+            if args.installed is not None or args.candidate is not None:
+                p.error("--inspect does not take positional APK arguments")
+            checksum_apk = args.inspect
+        else:
+            if args.installed is None or args.candidate is None:
+                p.error("--checksum-file requires a candidate or an inspected APK")
+            checksum_apk = args.candidate
+        try:
+            args.expected_sha256 = load_checksum_file(args.checksum_file, checksum_apk.name)
+        except argparse.ArgumentTypeError as exc:
+            p.error(f"--checksum-file: {exc}")
     if args.max_apk_growth_bytes is not None and (args.check_setup or args.inspect is not None):
         p.error("--max-apk-growth-bytes requires two APKs")
     if args.reject_native_abi_loss and (args.check_setup or args.inspect is not None):

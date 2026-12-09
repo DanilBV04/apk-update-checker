@@ -979,6 +979,26 @@ class CheckerTests(unittest.TestCase):
             self.assertEqual(caught.exception.code, 2)
             self.assertIn("requires two APKs", error.getvalue())
 
+    def test_trusted_checksum_manifest_uses_exact_basename(self):
+        digest = "aB" * 32
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "SHA256SUMS"
+            manifest.write_text(f"# Releases\n{'0' * 64}  other.apk\n{digest} *Café build.apk\n",
+                                encoding="utf-8-sig")
+            self.assertEqual(check.load_checksum_file(manifest, "Café build.apk"), digest.lower())
+            with self.assertRaisesRegex(ArgumentTypeError, "no exact entry"):
+                check.load_checksum_file(manifest, "café build.apk")
+            manifest.write_text(f"{digest}  new.apk\n{digest} *new.apk\n", encoding="utf-8")
+            with contextlib.redirect_stderr(io.StringIO()) as error, \
+                 patch.object(check, "sdk_commands") as sdk, self.assertRaises(SystemExit) as caught:
+                check.main(["old.apk", "new.apk", "--checksum-file", str(manifest)])
+            self.assertEqual(caught.exception.code, 2)
+            self.assertIn("duplicate entries", error.getvalue())
+            sdk.assert_not_called()
+            manifest.write_bytes(b" " * (1024 * 1024 + 1))
+            with self.assertRaisesRegex(ArgumentTypeError, "1 MiB"):
+                check.load_checksum_file(manifest, "new.apk")
+
     def test_missing_apk_does_not_run_tools(self):
         with patch.object(check.subprocess, "run") as run, self.assertRaises(check.InspectionError):
             check.inspect(Path("nonexistent.apk"), (["aapt"], ["apksigner"]))
