@@ -74,6 +74,7 @@ class Result:
     removed_permissions: tuple[str, ...] | None = None
     unapproved_permissions: tuple[str, ...] | None = None
     forbidden_permissions: tuple[str, ...] | None = None
+    declared_permissions: tuple[str, ...] | None = None
 
 
 def parse_badging(output: str) -> tuple[str, int]:
@@ -479,6 +480,16 @@ def checksum_failure(error: ChecksumMismatch | ChecksumUnavailable, label: str) 
                   f"Could not copy and hash the {label}. Check file access and temporary disk space.")
 
 
+def report_declared_permissions(result: Result) -> Result:
+    apk = result.candidate
+    if result.status != "pass" or apk is None:
+        return result
+    if apk.declared_permissions is None:
+        return replace(result, status="unknown", reason="permissions_unknown",
+                       message="Could not read the APK's declared permission names.")
+    return replace(result, declared_permissions=apk.declared_permissions)
+
+
 def check_forbidden_permissions(result: Result, denied: set[str] | None) -> Result:
     apk = result.candidate
     if not denied or result.status != "pass" or apk is None:
@@ -562,7 +573,7 @@ def check_pair(
     reject_debuggable: bool = False, require_modern_signature: bool = False, reject_test_only: bool = False,
     show_permission_changes: bool = False, allowed_added_permissions: set[str] | None = None,
     reject_min_sdk_increase: bool = False, reject_native_abi_loss: bool = False,
-    denied_permissions: set[str] | None = None,
+    denied_permissions: set[str] | None = None, show_permissions: bool = False,
 ) -> Result:
     before = after = None
     installed_digest = candidate_digest = None
@@ -607,6 +618,8 @@ def check_pair(
             result = check_device_requirements(result, device_api, device_abis, minimum_target_sdk,
                                                reject_debuggable, require_modern_signature, reject_test_only)
             result = check_forbidden_permissions(result, denied_permissions)
+            if show_permissions:
+                result = report_declared_permissions(result)
             if result.status == "pass":
                 if reject_min_sdk_increase:
                     if before.min_sdk is None or after.min_sdk is None:
@@ -673,7 +686,7 @@ def inspect_single(
     device_api: int | None = None, device_abis: list[str] | None = None,
     show_sha256: bool = False, minimum_target_sdk: int | None = None,
     reject_debuggable: bool = False, require_modern_signature: bool = False, reject_test_only: bool = False,
-    denied_permissions: set[str] | None = None,
+    denied_permissions: set[str] | None = None, show_permissions: bool = False,
 ) -> Result:
     side = "APK"
     digest = None
@@ -720,6 +733,8 @@ def inspect_single(
     outcome = check_device_requirements(result, device_api, device_abis, minimum_target_sdk,
                                         reject_debuggable, require_modern_signature, reject_test_only)
     outcome = check_forbidden_permissions(outcome, denied_permissions)
+    if show_permissions:
+        outcome = report_declared_permissions(outcome)
     return replace(outcome, apk_sha256=digest) if show_sha256 and outcome.status == "pass" else outcome
 
 
@@ -817,6 +832,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="refuse a candidate declaring newly requested permission names")
     p.add_argument("--allow-added-permission", metavar="NAME", type=permission_name, action="append",
                    help="allow this exact new permission name under --reject-added-permissions (repeatable)")
+    p.add_argument("--show-permissions", action="store_true",
+                   help="list all declared permission names in the candidate or inspected APK")
     p.add_argument("--show-permission-changes", action="store_true",
                    help="report declared permission names added or removed by a passing comparison")
     p.add_argument("--show-sha256", action="store_true",
@@ -872,6 +889,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.expected_installed_version_code is not None and (args.check_setup or args.inspect is not None):
         p.error("--expected-installed-version-code is only for comparing two APKs")
     if args.check_setup:
+        if args.show_permissions:
+            p.error("--check-setup does not take --show-permissions")
         if args.deny_permission:
             p.error("--check-setup does not take --deny-permission")
         if args.tool_timeout is not None:
@@ -910,7 +929,7 @@ def main(argv: list[str] | None = None) -> int:
             device_api=args.device_api, device_abis=args.device_abi, show_sha256=args.show_sha256,
             minimum_target_sdk=args.minimum_target_sdk, reject_debuggable=args.reject_debuggable,
             require_modern_signature=args.require_modern_signature, reject_test_only=args.reject_test_only,
-            denied_permissions=set(args.deny_permission or ()),
+            denied_permissions=set(args.deny_permission or ()), show_permissions=args.show_permissions,
         )
     else:
         if args.installed is None or args.candidate is None:
@@ -927,14 +946,15 @@ def main(argv: list[str] | None = None) -> int:
                              require_modern_signature=args.require_modern_signature, reject_test_only=args.reject_test_only,
                              reject_min_sdk_increase=args.reject_min_sdk_increase,
                              reject_native_abi_loss=args.reject_native_abi_loss,
-                             denied_permissions=set(args.deny_permission or ()),
+                             denied_permissions=set(args.deny_permission or ()), show_permissions=args.show_permissions,
                              show_permission_changes=args.show_permission_changes,
                              allowed_added_permissions=(set(args.allow_added_permission or ())
                                                         if args.reject_added_permissions else None))
     if args.json:
         report = asdict(outcome)
         for field in ("apk_sha256", "installed_apk_sha256", "candidate_apk_sha256",
-                      "added_permissions", "removed_permissions", "unapproved_permissions", "forbidden_permissions"):
+                      "added_permissions", "removed_permissions", "unapproved_permissions", "forbidden_permissions",
+                      "declared_permissions"):
             if report[field] is None:
                 report.pop(field)
         for side in ("installed", "candidate"):
@@ -952,6 +972,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, sort_keys=True))
     else:
         print(f"{outcome.status.upper()}: {outcome.message}")
+        if outcome.declared_permissions is not None:
+            print("Declared permissions: " + (", ".join(outcome.declared_permissions) or "none"))
         if outcome.forbidden_permissions:
             print("Forbidden declared permissions: " + ", ".join(outcome.forbidden_permissions))
         before, after = outcome.installed, outcome.candidate

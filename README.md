@@ -251,6 +251,19 @@ and file checksums on the command line. A CLI flag can add a check, but cannot
 silently replace a different app ID, signer, or target API from the file. Unknown
 or duplicate keys and invalid values stop the command before SDK tools run.
 
+### Review all permissions in a release
+
+```sh
+apk-update-check --inspect release.apk --show-permissions
+```
+
+This lists the manifest permission names after the APK passes verification.
+Use `--json` for the `declared_permissions` array. An empty array means no
+declarations were found; if the names cannot be read, the result is unknown,
+not an empty list. With two APKs, the inventory describes the candidate.
+Use `--show-permission-changes` to see the difference from the previous build.
+Neither report describes permissions granted on a device.
+
 ### Forbid a permission even without a baseline
 
 If your app should never request a permission, check for it directly:

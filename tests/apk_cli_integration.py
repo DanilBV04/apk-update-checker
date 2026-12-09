@@ -331,6 +331,24 @@ def exercise(root, build_tools, android_jar, *, checker, demo=False):
     ):
         raise RuntimeError(f"Standalone permission policy did not combine both sources: {report}")
     print("PASS: forbidden permission in baseline, candidate-only check, and standalone policy")
+
+    _, report = compare(checker, root, build_tools, "candidate permission inventory",
+                        root / "permissions-before.apk", root / "permissions-after.apk",
+                        (0, "pass", "file_checks_passed"), ["--show-permissions", "--show-permission-changes"])
+    if report.get("declared_permissions") != ["android.permission.INTERNET", "android.permission.RECORD_AUDIO"]:
+        raise RuntimeError(f"Incorrect candidate permission inventory: {report}")
+    if report.get("removed_permissions") != ["android.permission.CAMERA"]:
+        raise RuntimeError(f"Missing simultaneous permission differences: {report}")
+    result = run([*checker, "--inspect", newer, "--build-tools", build_tools,
+                  "--show-permissions", "--json"], root)
+    report = json.loads(result.stdout)
+    if (result.returncode, report.get("declared_permissions")) != (0, []):
+        raise RuntimeError(f"Expected an empty verified permission inventory: {report}")
+    result = run([*checker, "--inspect", root / "permissions-after.apk", "--build-tools", build_tools,
+                  "--show-permissions"], root)
+    if result.returncode or "Declared permissions: android.permission.INTERNET, android.permission.RECORD_AUDIO" not in result.stdout:
+        raise RuntimeError("Inspection did not print the expected permission inventory.")
+    print("PASS: candidate and single-APK permission inventories in text and JSON")
     compare(checker, root, build_tools, "higher minimum Android API is refused",
             installed, newer, (1, "refused", "minimum_sdk_increased"), ["--reject-min-sdk-increase"])
     compare(checker, root, build_tools, "unchanged minimum Android API passes",
