@@ -71,6 +71,32 @@ class CheckerTests(unittest.TestCase):
             self.assertEqual((rc, report["reason"]), expected)
             self.assertEqual(report["candidate"]["target_sdk"], target)
 
+    def test_permission_gate_requires_evidence_and_respects_exact_exceptions(self):
+        old = check.Apk("org.example.app", 7, "a" * 64, declared_permissions=("android.permission.CAMERA",))
+        new = check.Apk("org.example.app", 8, "a" * 64, declared_permissions=("android.permission.RECORD_AUDIO",))
+        cases = [
+            (new, [], (1, "unexpected_added_permissions")),
+            (new, ["--allow-added-permission", "android.permission.CAMERA"], (1, "unexpected_added_permissions")),
+            (new, ["--allow-added-permission", "android.permission.RECORD_AUDIO"], (0, "file_checks_passed")),
+            (check.Apk("org.example.app", 8, "a" * 64), [], (2, "permissions_unknown")),
+        ]
+        for candidate, flags, expected in cases:
+            with self.subTest(candidate=candidate, flags=flags), patch.object(check, "sdk_commands"), \
+                 patch.object(check, "inspect", side_effect=[old, candidate]), \
+                 contextlib.redirect_stdout(io.StringIO()) as output:
+                rc = check.main(["old.apk", "new.apk", "--reject-added-permissions", *flags, "--json"])
+            report = json.loads(output.getvalue())
+            self.assertEqual((rc, report["reason"]), expected)
+            if rc == 1:
+                self.assertEqual(report["unapproved_permissions"], ["android.permission.RECORD_AUDIO"])
+
+    def test_permission_exceptions_cannot_be_used_without_gate(self):
+        with patch.object(check, "sdk_commands") as sdk, contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as caught:
+                check.main(["old.apk", "new.apk", "--allow-added-permission", "android.permission.CAMERA"])
+        self.assertEqual(caught.exception.code, 2)
+        sdk.assert_not_called()
+
     def test_declared_permissions_ignore_other_manifest_elements(self):
         manifest = (
             '  E: manifest (line=1)\n'

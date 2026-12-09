@@ -68,6 +68,7 @@ class Result:
     candidate_apk_sha256: str | None = None
     added_permissions: tuple[str, ...] | None = None
     removed_permissions: tuple[str, ...] | None = None
+    unapproved_permissions: tuple[str, ...] | None = None
 
 
 def parse_badging(output: str) -> tuple[str, int]:
@@ -402,6 +403,12 @@ def expected_signer_fingerprint(value: str) -> str:
     return value.lower()
 
 
+def permission_name(value: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_.]{1,255}", value) or not any(c.isalnum() for c in value):
+        raise argparse.ArgumentTypeError("expected an exact Android permission name")
+    return value
+
+
 def expected_package(value: str) -> str:
     if not PACKAGE.fullmatch(value):
         raise argparse.ArgumentTypeError("expected a valid multi-part Android application ID")
@@ -513,7 +520,7 @@ def check_pair(
     expected_installed_version_code: int | None = None,
     show_sha256: bool = False, minimum_target_sdk: int | None = None,
     reject_debuggable: bool = False, require_modern_signature: bool = False, reject_test_only: bool = False,
-    show_permission_changes: bool = False,
+    show_permission_changes: bool = False, allowed_added_permissions: set[str] | None = None,
 ) -> Result:
     before = after = None
     installed_digest = candidate_digest = None
@@ -558,13 +565,20 @@ def check_pair(
             result = check_device_requirements(result, device_api, device_abis, minimum_target_sdk,
                                                reject_debuggable, require_modern_signature, reject_test_only)
             if result.status == "pass":
-                if show_permission_changes:
+                if show_permission_changes or allowed_added_permissions is not None:
                     if before.declared_permissions is None or after.declared_permissions is None:
                         return replace(result, status="unknown", reason="permissions_unknown",
                                        message="Could not read the declared permission names in both APKs.")
                     previous, current = set(before.declared_permissions), set(after.declared_permissions)
-                    result = replace(result, added_permissions=tuple(sorted(current - previous)),
+                    added = current - previous
+                    result = replace(result, added_permissions=tuple(sorted(added)),
                                      removed_permissions=tuple(sorted(previous - current)))
+                    if allowed_added_permissions is not None:
+                        blocked = tuple(sorted(added - allowed_added_permissions))
+                        if blocked:
+                            return replace(result, status="refused", reason="unexpected_added_permissions",
+                                           message="The candidate declares unapproved new permissions.",
+                                           unapproved_permissions=blocked)
                 if show_sha256:
                     result = replace(result, installed_apk_sha256=installed_digest,
                                      candidate_apk_sha256=candidate_digest)
@@ -657,6 +671,10 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--inspect", type=Path, metavar="APK", help="inspect a single APK without comparing an update")
     p.add_argument("--expected-sha256", type=expected_digest, metavar="HEX",
                    help="trusted SHA-256 checksum for the candidate or inspected APK (64 hexadecimal characters)")
+    p.add_argument("--reject-added-permissions", action="store_true",
+                   help="refuse a candidate declaring newly requested permission names")
+    p.add_argument("--allow-added-permission", metavar="NAME", type=permission_name, action="append",
+                   help="allow this exact new permission name under --reject-added-permissions (repeatable)")
     p.add_argument("--show-permission-changes", action="store_true",
                    help="report declared permission names added or removed by a passing comparison")
     p.add_argument("--show-sha256", action="store_true",
@@ -688,6 +706,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true", help="machine-readable result")
     p.add_argument("--version", action="version", version=VERSION)
     args = p.parse_args(argv)
+    if args.allow_added_permission and not args.reject_added_permissions:
+        p.error("--allow-added-permission requires --reject-added-permissions")
+    if args.reject_added_permissions and (args.check_setup or args.inspect is not None):
+        p.error("--reject-added-permissions requires two APKs")
     if args.show_permission_changes and (args.check_setup or args.inspect is not None):
         p.error("--show-permission-changes requires two APKs")
     if args.show_sha256 and args.check_setup:
@@ -747,11 +769,13 @@ def main(argv: list[str] | None = None) -> int:
                              show_sha256=args.show_sha256, minimum_target_sdk=args.minimum_target_sdk,
                              reject_debuggable=args.reject_debuggable,
                              require_modern_signature=args.require_modern_signature, reject_test_only=args.reject_test_only,
-                             show_permission_changes=args.show_permission_changes)
+                             show_permission_changes=args.show_permission_changes,
+                             allowed_added_permissions=(set(args.allow_added_permission or ())
+                                                        if args.reject_added_permissions else None))
     if args.json:
         report = asdict(outcome)
         for field in ("apk_sha256", "installed_apk_sha256", "candidate_apk_sha256",
-                      "added_permissions", "removed_permissions"):
+                      "added_permissions", "removed_permissions", "unapproved_permissions"):
             if report[field] is None:
                 report.pop(field)
         for side in ("installed", "candidate"):
@@ -789,6 +813,8 @@ def main(argv: list[str] | None = None) -> int:
             if outcome.added_permissions is not None:
                 print("Declared permissions added: " + (", ".join(outcome.added_permissions) or "none"))
                 print("Declared permissions removed: " + (", ".join(outcome.removed_permissions or ()) or "none"))
+                if outcome.unapproved_permissions:
+                    print("Unapproved new permissions: " + ", ".join(outcome.unapproved_permissions))
             if outcome.reason in {"signer_mismatch", "unexpected_signer"}:
                 print(f"Installed-build certificate SHA-256: {before.certificate_sha256}")
                 print(f"Candidate certificate SHA-256: {after.certificate_sha256}")
