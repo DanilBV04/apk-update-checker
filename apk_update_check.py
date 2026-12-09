@@ -851,6 +851,8 @@ def main(argv: list[str] | None = None) -> int:
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--check-setup", action="store_true", help="check the Android tools without APK inputs")
     mode.add_argument("--inspect", type=Path, metavar="APK", help="inspect a single APK without comparing an update")
+    mode.add_argument("--validate-policy", type=Path, metavar="JSON",
+                      help="check a release policy file without APK inputs or Android tools")
     p.add_argument("--expected-sha256", type=expected_digest, metavar="HEX",
                    help="trusted SHA-256 checksum for the candidate or inspected APK (64 hexadecimal characters)")
     p.add_argument("--deny-permission", metavar="NAME", type=permission_name, action="append",
@@ -899,6 +901,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true", help="machine-readable result")
     p.add_argument("--version", action="version", version=VERSION)
     args = p.parse_args(argv)
+    if args.validate_policy is not None:
+        if any(value is not None and value is not False
+               for key, value in vars(args).items() if key not in {"validate_policy", "json"}):
+            p.error("--validate-policy only accepts --json and a policy file; it takes no APKs or other options")
+        args.policy = args.validate_policy
     if args.policy is not None:
         apply_policy(p, args)
     if args.reject_native_abi_loss and (args.check_setup or args.inspect is not None):
@@ -917,7 +924,9 @@ def main(argv: list[str] | None = None) -> int:
         p.error("--expected-installed-sha256 is only for comparing two APKs")
     if args.expected_installed_version_code is not None and (args.check_setup or args.inspect is not None):
         p.error("--expected-installed-version-code is only for comparing two APKs")
-    if args.check_setup:
+    if args.validate_policy is not None:
+        outcome = Result("pass", "policy_valid", "Release policy is valid. No APK was checked.")
+    elif args.check_setup:
         if args.max_apk_bytes is not None:
             p.error("--check-setup does not take --max-apk-bytes")
         if args.show_permissions:
