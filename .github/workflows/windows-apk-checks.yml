@@ -84,3 +84,34 @@ jobs:
           python -B tests/apk_cli_integration.py --demo \
             --build-tools "$ANDROID_HOME/build-tools/36.0.0" \
             --android-jar "$ANDROID_HOME/platforms/android-36/android.jar"
+
+  macos-apk-integration:
+    name: macOS Apple Silicon real-APK checks
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Build the source archive and wheel
+        run: |
+          python -m pip install build
+          python -m build
+      - name: Install the wheel without dependencies
+        shell: bash
+        run: python -m pip install --no-deps dist/*.whl
+      - name: Test the installed checker with the runner's Android SDK
+        shell: bash
+        run: |
+          : "${ANDROID_HOME:?Expected the preinstalled Android SDK}"
+          : "${JAVA_HOME_21_arm64:?Expected the preinstalled ARM64 JDK 21}"
+          export JAVA_HOME="$JAVA_HOME_21_arm64"
+          python -B tests/apk_cli_integration.py --checker-command "$(command -v apk-update-check)" \
+            --build-tools "$ANDROID_HOME/build-tools/36.0.0" \
+            --android-jar "$ANDROID_HOME/platforms/android-36/android.jar"
+          python -B tests/apk_cli_integration.py --demo \
+            --build-tools "$ANDROID_HOME/build-tools/36.0.0" \
+            --android-jar "$ANDROID_HOME/platforms/android-36/android.jar"
