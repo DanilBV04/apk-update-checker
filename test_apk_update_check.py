@@ -859,6 +859,17 @@ class CheckerTests(unittest.TestCase):
                 self.assertIn("deny_permission", error.getvalue())
                 self.assertEqual(caught.exception.code, 2)
 
+    def test_permission_inventory_distinguishes_empty_from_unknown(self):
+        result = check.Result("pass", "ok", "pass", candidate=self.same_signer)
+        unknown = check.report_declared_permissions(result)
+        self.assertEqual((unknown.status, unknown.reason), ("unknown", "permissions_unknown"))
+        self.assertIsNone(unknown.declared_permissions)
+
+        empty = check.replace(result, candidate=check.replace(self.same_signer, declared_permissions=()))
+        self.assertEqual(check.report_declared_permissions(empty).declared_permissions, ())
+        refused = check.replace(empty, status="refused")
+        self.assertIs(check.report_declared_permissions(refused), refused)
+
     def test_missing_apk_does_not_run_tools(self):
         with patch.object(check.subprocess, "run") as run, self.assertRaises(check.InspectionError):
             check.inspect(Path("nonexistent.apk"), (["aapt"], ["apksigner"]))
