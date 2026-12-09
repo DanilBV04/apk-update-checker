@@ -372,7 +372,7 @@ python tests/apk_cli_integration.py --build-tools /path/to/sdk/build-tools/36.0.
 
 The runner generates throwaway APKs and signing keys in a temporary directory, checks the CLI's exit codes and JSON results, then removes the fixtures. It needs no phone, personal APKs, or network access once the tools are installed. This still does not test an install or data preservation.
 
-GitHub Actions’ **Real-APK checks** workflow runs this suite on Windows and Linux on pull requests that change the checker, the integration runner, or the workflow. It can also be run manually from the Actions tab. The regular unit-test workflow remains SDK-free.
+GitHub Actions’ **Real-APK checks** workflow runs this suite on Windows, Linux, and Apple Silicon macOS on pull requests that change the checker, the integration runner, or the workflow. It can also be run manually from the Actions tab. The regular unit-test workflow remains SDK-free.
 
 ### See a safe update and a refusal
 
@@ -388,10 +388,10 @@ Both demo cases matched expectations; APK files unchanged.
 
 The demo exits successfully when it observes both expected verdicts, including
 the refusal. It removes the APKs and keys when done and never installs anything.
-Omit `--demo` to run the full regression suite. GitHub Actions runs both modes on Windows and Linux.
+Omit `--demo` to run the full regression suite. GitHub Actions runs both modes on Windows, Linux, and Apple Silicon macOS.
 
 ## Licence
 
 [MIT](LICENSE).
 
-The hosted real-APK suites exercise the installed command on Windows and Linux. To use your own installed command with the fixture runner, pass its executable path as `--checker-command`; the default still tests the source script.
+The hosted real-APK suites exercise the installed command on Windows, Linux, and Apple Silicon macOS. To use your own installed command with the fixture runner, pass its executable path as `--checker-command`; the default still tests the source script.
