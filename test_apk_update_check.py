@@ -871,6 +871,34 @@ class CheckerTests(unittest.TestCase):
         refused = check.replace(empty, status="refused")
         self.assertIs(check.report_declared_permissions(refused), refused)
 
+    def test_validate_policy_checks_config_without_android_or_apks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            policy = Path(tmp) / "release policy.json"
+            signer = "a" * 64
+            policy.write_text(json.dumps({"expected_signer_sha256": signer, "max_apk_bytes": 100,
+                                          "reject_native_abi_loss": True}), encoding="utf-8")
+            with patch.object(check, "sdk_commands") as sdk, contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(check.main(["--validate-policy", str(policy), "--json"]), 0)
+            sdk.assert_not_called()
+            report = json.loads(output.getvalue())
+            self.assertEqual((report["status"], report["reason"]), ("pass", "policy_valid"))
+            self.assertIsNone(report["candidate"])
+            self.assertNotIn(signer, output.getvalue())
+
+            for other in (["new.apk"], ["--expected-version-code", "8"], ["--policy", str(policy)],
+                          ["--inspect", "new.apk"], ["--build-tools", "somewhere"]):
+                with self.subTest(other=other), patch.object(check, "sdk_commands") as sdk, \
+                     contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
+                    check.main(["--validate-policy", str(policy), *other])
+                self.assertEqual(caught.exception.code, 2)
+                sdk.assert_not_called()
+
+            policy.write_text('{"max_apk_bytes":false}', encoding="utf-8")
+            with contextlib.redirect_stderr(io.StringIO()) as error, self.assertRaises(SystemExit) as caught:
+                check.main(["--validate-policy", str(policy), "--json"])
+            self.assertEqual(caught.exception.code, 2)
+            self.assertIn("max_apk_bytes", error.getvalue())
+
     def test_size_budget_includes_boundary_and_distinguishes_unknown(self):
         result = check.Result("pass", "ok", "pass", candidate=check.replace(self.same_signer, size_bytes=100))
         allowed = check.check_apk_size(result, 100)

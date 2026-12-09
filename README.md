@@ -251,6 +251,19 @@ and file checksums on the command line. A CLI flag can add a check, but cannot
 silently replace a different app ID, signer, or target API from the file. Unknown
 or duplicate keys and invalid values stop the command before SDK tools run.
 
+### Validate a policy before the APK is built
+
+```sh
+apk-update-check --validate-policy release-policy.json
+```
+
+Use this in CI to catch invalid keys, duplicate keys, and incorrect values
+before installing Android tools or building an APK. This validates only the
+policy file; it does not check an APK or whether the file's rules are appropriate
+for your app. Comparison-only rules still require two APKs when the policy is
+used. Add `--json` for a successful `policy_valid` result. Invalid policies are
+usage errors (exit 2, diagnostic on stderr).
+
 ### Keep releases within a file-size budget
 
 ```sh
