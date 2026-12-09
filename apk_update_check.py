@@ -53,6 +53,7 @@ class Apk:
     debuggable: bool | None = None
     signature_schemes: tuple[str, ...] | None = None
     test_only: bool | None = None
+    declared_permissions: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -65,6 +66,8 @@ class Result:
     apk_sha256: str | None = None
     installed_apk_sha256: str | None = None
     candidate_apk_sha256: str | None = None
+    added_permissions: tuple[str, ...] | None = None
+    removed_permissions: tuple[str, ...] | None = None
 
 
 def parse_badging(output: str) -> tuple[str, int]:
@@ -131,6 +134,31 @@ def check_manifest_tree(output: str) -> None:
                 if re.search(r"android:(?:isSplitRequired|isFeatureSplit)(?:\(|=)", line):
                     raise UnsupportedSplit("This APK depends on splits; provide one standalone APK per version.")
                 raise InspectionError("Extended version codes are not supported.")
+
+
+def parse_declared_permissions(output: str) -> tuple[str, ...] | None:
+    root = re.search(r"(?m)^( *)E: manifest(?:\s|\(|$)", output)
+    if root is None:
+        return None
+    indent = root[1] + "  "
+    tag = re.compile(re.escape(indent) + r"E: uses-permission(?:-sdk-(?:23|m))?(?:\s|\(|$)")
+    name = re.compile(re.escape(indent) + r'  A: android:name(?:\([^)]+\))?="([A-Za-z0-9_.]+)"(?:\s|$)')
+    current = None
+    found = set()
+    for line in output[root.end():].splitlines():
+        if line.lstrip().startswith("E: "):
+            if current is not None:
+                if len(current) != 1:
+                    return None
+                found.add(current[0])
+            current = [] if tag.match(line) else None
+        elif current is not None and (match := name.match(line)):
+            current.append(match[1])
+    if current is not None:
+        if len(current) != 1:
+            return None
+        found.add(current[0])
+    return tuple(sorted(found))
 
 
 def parse_test_only(output: str) -> bool | None:
@@ -312,7 +340,8 @@ def inspect_with_tools(path: Path, commands: tuple[list[str], list[str]], tool_t
     return Apk(application_id, version, certificate, parse_min_sdk(badging),
                read_native_abis(path), parse_target_sdk(badging),
                any(line.strip() == "application-debuggable" for line in badging.splitlines()),
-               parse_signature_schemes(verification), parse_test_only(manifest))
+               parse_signature_schemes(verification), parse_test_only(manifest),
+               parse_declared_permissions(manifest))
 
 
 def compare(installed: Apk, candidate: Apk) -> Result:
@@ -484,6 +513,7 @@ def check_pair(
     expected_installed_version_code: int | None = None,
     show_sha256: bool = False, minimum_target_sdk: int | None = None,
     reject_debuggable: bool = False, require_modern_signature: bool = False, reject_test_only: bool = False,
+    show_permission_changes: bool = False,
 ) -> Result:
     before = after = None
     installed_digest = candidate_digest = None
@@ -528,6 +558,13 @@ def check_pair(
             result = check_device_requirements(result, device_api, device_abis, minimum_target_sdk,
                                                reject_debuggable, require_modern_signature, reject_test_only)
             if result.status == "pass":
+                if show_permission_changes:
+                    if before.declared_permissions is None or after.declared_permissions is None:
+                        return replace(result, status="unknown", reason="permissions_unknown",
+                                       message="Could not read the declared permission names in both APKs.")
+                    previous, current = set(before.declared_permissions), set(after.declared_permissions)
+                    result = replace(result, added_permissions=tuple(sorted(current - previous)),
+                                     removed_permissions=tuple(sorted(previous - current)))
                 if show_sha256:
                     result = replace(result, installed_apk_sha256=installed_digest,
                                      candidate_apk_sha256=candidate_digest)
@@ -620,6 +657,8 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--inspect", type=Path, metavar="APK", help="inspect a single APK without comparing an update")
     p.add_argument("--expected-sha256", type=expected_digest, metavar="HEX",
                    help="trusted SHA-256 checksum for the candidate or inspected APK (64 hexadecimal characters)")
+    p.add_argument("--show-permission-changes", action="store_true",
+                   help="report declared permission names added or removed by a passing comparison")
     p.add_argument("--show-sha256", action="store_true",
                    help="report the APK file checksum(s) after successful verification")
     p.add_argument("--expected-installed-sha256", type=expected_digest, metavar="HEX",
@@ -649,6 +688,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true", help="machine-readable result")
     p.add_argument("--version", action="version", version=VERSION)
     args = p.parse_args(argv)
+    if args.show_permission_changes and (args.check_setup or args.inspect is not None):
+        p.error("--show-permission-changes requires two APKs")
     if args.show_sha256 and args.check_setup:
         p.error("--check-setup does not take --show-sha256")
     if args.expected_installed_sha256 is not None and (args.check_setup or args.inspect is not None):
@@ -705,15 +746,18 @@ def main(argv: list[str] | None = None) -> int:
                              expected_installed_version_code=args.expected_installed_version_code,
                              show_sha256=args.show_sha256, minimum_target_sdk=args.minimum_target_sdk,
                              reject_debuggable=args.reject_debuggable,
-                             require_modern_signature=args.require_modern_signature, reject_test_only=args.reject_test_only)
+                             require_modern_signature=args.require_modern_signature, reject_test_only=args.reject_test_only,
+                             show_permission_changes=args.show_permission_changes)
     if args.json:
         report = asdict(outcome)
-        for field in ("apk_sha256", "installed_apk_sha256", "candidate_apk_sha256"):
+        for field in ("apk_sha256", "installed_apk_sha256", "candidate_apk_sha256",
+                      "added_permissions", "removed_permissions"):
             if report[field] is None:
                 report.pop(field)
         for side in ("installed", "candidate"):
             if report[side] is None:
                 continue
+            report[side].pop("declared_permissions")
             if args.minimum_target_sdk is None:
                 report[side].pop("target_sdk")
             if not args.reject_debuggable:
@@ -742,6 +786,9 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Installed-build APK file SHA-256: {outcome.installed_apk_sha256}")
             if outcome.candidate_apk_sha256 is not None:
                 print(f"Candidate APK file SHA-256: {outcome.candidate_apk_sha256}")
+            if outcome.added_permissions is not None:
+                print("Declared permissions added: " + (", ".join(outcome.added_permissions) or "none"))
+                print("Declared permissions removed: " + (", ".join(outcome.removed_permissions or ()) or "none"))
             if outcome.reason in {"signer_mismatch", "unexpected_signer"}:
                 print(f"Installed-build certificate SHA-256: {before.certificate_sha256}")
                 print(f"Candidate certificate SHA-256: {after.certificate_sha256}")
