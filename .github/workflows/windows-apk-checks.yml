@@ -7,6 +7,7 @@ on:
       - 'apk_update_check.py'
       - 'pyproject.toml'
       - 'tests/apk_cli_integration.py'
+      - 'tests/check_distribution.py'
       - '.github/workflows/windows-apk-checks.yml'
   workflow_dispatch:
 
@@ -62,6 +63,12 @@ jobs:
         run: |
           python -m pip install build
           python -m build
+      - name: Validate release archives
+        run: |
+          python -m venv "$RUNNER_TEMP/twine-env"
+          "$RUNNER_TEMP/twine-env/bin/python" -m pip install twine
+          "$RUNNER_TEMP/twine-env/bin/python" -m twine check --strict dist/*
+          python -B tests/check_distribution.py dist
       - name: Install the wheel without dependencies
         shell: bash
         run: python -m pip install --no-deps dist/*.whl
