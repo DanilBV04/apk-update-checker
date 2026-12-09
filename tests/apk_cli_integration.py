@@ -296,6 +296,12 @@ def exercise(root, build_tools, android_jar, *, checker, demo=False):
     compare(checker, root, build_tools, "no additions under strict permission policy",
             installed, newer, (0, "pass", "file_checks_passed"), ["--reject-added-permissions"])
     print("PASS: strict permission gate blocks unexpected additions and accepts approved changes")
+    compare(checker, root, build_tools, "higher minimum Android API is refused",
+            installed, newer, (1, "refused", "minimum_sdk_increased"), ["--reject-min-sdk-increase"])
+    compare(checker, root, build_tools, "unchanged minimum Android API passes",
+            root / "permissions-before.apk", root / "permissions-after.apk",
+            (0, "pass", "file_checks_passed"), ["--reject-min-sdk-increase"])
+    print("PASS: minimum Android API release gate detects dropped platform support")
     for case in cases:
         compare(checker, root, build_tools, *case)
         print(f"PASS: {case[0]}")

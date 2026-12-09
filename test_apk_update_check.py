@@ -71,6 +71,23 @@ class CheckerTests(unittest.TestCase):
             self.assertEqual((rc, report["reason"]), expected)
             self.assertEqual(report["candidate"]["target_sdk"], target)
 
+    def test_minimum_sdk_regression_policy(self):
+        for before, after, expected in (
+            (24, 28, (1, "minimum_sdk_increased")),
+            (24, 24, (0, "file_checks_passed")),
+            (24, 23, (0, "file_checks_passed")),
+            (None, 28, (2, "minimum_sdk_unknown")),
+            (24, None, (2, "minimum_sdk_unknown")),
+        ):
+            old = check.Apk("org.example.app", 7, "a" * 64, min_sdk=before)
+            new = check.Apk("org.example.app", 8, "a" * 64, min_sdk=after)
+            with self.subTest(before=before, after=after), patch.object(check, "sdk_commands"), \
+                 patch.object(check, "inspect", side_effect=[old, new]), \
+                 contextlib.redirect_stdout(io.StringIO()) as output:
+                rc = check.main(["old.apk", "new.apk", "--reject-min-sdk-increase", "--json"])
+            report = json.loads(output.getvalue())
+            self.assertEqual((rc, report["reason"]), expected)
+
     def test_permission_gate_requires_evidence_and_respects_exact_exceptions(self):
         old = check.Apk("org.example.app", 7, "a" * 64, declared_permissions=("android.permission.CAMERA",))
         new = check.Apk("org.example.app", 8, "a" * 64, declared_permissions=("android.permission.RECORD_AUDIO",))

@@ -164,6 +164,8 @@ the device can actually install or run the app.
 
 ### Optional: enforce a target Android API
 
+Use `--reject-min-sdk-increase` when a release must keep supporting the minimum Android version declared in its baseline APK. An increase returns `minimum_sdk_increased`; a missing numeric minimum returns `minimum_sdk_unknown`. Equal or lower minima are allowed. Unlike `--device-api`, this checks for a compatibility regression relative to the old APK, not one particular device.
+
 Use `--minimum-target-sdk 35` in a release check to require the candidate (or a single `--inspect` APK) to target Android API 35 or newer. Pick the level your project requires. This is about the app’s target platform behavior, not the oldest device it can run on. `--device-api` still checks the app’s separate minimum Android API. If Build Tools do not report a numeric target, the checker cannot pass this check. With the flag, inspected APKs in JSON also report `target_sdk` (an integer or `null`).
 
 ### Optional: reject apps that enable debugging
