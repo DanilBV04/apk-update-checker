@@ -284,6 +284,18 @@ def exercise(root, build_tools, android_jar, *, checker, demo=False):
     if (report.get("added_permissions"), report.get("removed_permissions")) != ([], []):
         raise RuntimeError(f"Incorrect empty permission diff: {report}")
     print("PASS: declared permission additions, removals and no-change")
+    _, report = compare(checker, root, build_tools, "unapproved new permission",
+                        root / "permissions-before.apk", root / "permissions-after.apk",
+                        (1, "refused", "unexpected_added_permissions"), ["--reject-added-permissions"])
+    if report.get("unapproved_permissions") != ["android.permission.RECORD_AUDIO"]:
+        raise RuntimeError(f"Incorrect blocked permissions: {report}")
+    compare(checker, root, build_tools, "explicitly approved new permission",
+            root / "permissions-before.apk", root / "permissions-after.apk",
+            (0, "pass", "file_checks_passed"),
+            ["--reject-added-permissions", "--allow-added-permission", "android.permission.RECORD_AUDIO"])
+    compare(checker, root, build_tools, "no additions under strict permission policy",
+            installed, newer, (0, "pass", "file_checks_passed"), ["--reject-added-permissions"])
+    print("PASS: strict permission gate blocks unexpected additions and accepts approved changes")
     for case in cases:
         compare(checker, root, build_tools, *case)
         print(f"PASS: {case[0]}")
