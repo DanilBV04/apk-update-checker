@@ -478,6 +478,12 @@ def expected_package(value: str) -> str:
     return value
 
 
+def checksum_output_basename(name: str) -> str:
+    if not name or not name.isprintable() or "/" in name or "\\" in name:
+        raise argparse.ArgumentTypeError("APK basename must be printable and must not contain slashes or backslashes")
+    return name
+
+
 def load_checksum_file(path: Path, apk_basename: str) -> str:
     """Read one exact basename from a trusted GNU-style SHA256SUMS file."""
     limit = 1024 * 1024
@@ -1031,9 +1037,21 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--tool-timeout", type=timeout_seconds, metavar="SECONDS",
                    help="limit each APK tool invocation (1–600 seconds; default: 60)")
     p.add_argument("--policy", type=Path, metavar="JSON", help="apply a reusable release policy from a JSON file")
-    p.add_argument("--json", action="store_true", help="machine-readable result")
+    output_mode = p.add_mutually_exclusive_group()
+    output_mode.add_argument("--json", action="store_true", help="machine-readable result")
+    output_mode.add_argument("--emit-sha256sum", action="store_true",
+                             help="print one GNU SHA-256 checksum line after successful --inspect")
     p.add_argument("--version", action="version", version=VERSION)
     args = p.parse_args(argv)
+    if args.emit_sha256sum:
+        if args.inspect is None:
+            p.error("--emit-sha256sum requires --inspect APK")
+        if args.installed is not None or args.candidate is not None:
+            p.error("--inspect does not take positional APK arguments")
+        try:
+            checksum_basename = checksum_output_basename(args.inspect.name)
+        except argparse.ArgumentTypeError as exc:
+            p.error(f"--emit-sha256sum: {exc}")
     if args.validate_policy is not None:
         if any(value is not None and value is not False
                for key, value in vars(args).items() if key not in {"validate_policy", "json"}):
@@ -1120,7 +1138,8 @@ def main(argv: list[str] | None = None) -> int:
             expected_application_id=args.expected_package,
             expected_signer_sha256=args.expected_signer_sha256,
             expected_version_code=args.expected_version_code, tool_timeout=args.tool_timeout or 60,
-            device_api=args.device_api, device_abis=args.device_abi, show_sha256=args.show_sha256,
+            device_api=args.device_api, device_abis=args.device_abi,
+            show_sha256=args.show_sha256 or args.emit_sha256sum,
             minimum_target_sdk=args.minimum_target_sdk, reject_debuggable=args.reject_debuggable,
             require_modern_signature=args.require_modern_signature, reject_test_only=args.reject_test_only,
             denied_permissions=set(args.deny_permission or ()), show_permissions=args.show_permissions,
@@ -1150,6 +1169,16 @@ def main(argv: list[str] | None = None) -> int:
                              show_permission_changes=args.show_permission_changes,
                              allowed_added_permissions=(set(args.allow_added_permission or ())
                                                         if args.reject_added_permissions else None))
+    if args.emit_sha256sum:
+        if outcome.status != "pass":
+            print(f"{outcome.status.upper()}: {outcome.message}", file=sys.stderr)
+            return {"refused": 1, "unknown": 2}[outcome.status]
+        if outcome.apk_sha256 is None:
+            print("UNKNOWN: Could not determine the verified APK checksum.", file=sys.stderr)
+            return 2
+        # Explicit UTF-8 and LF for a portable GNU binary-mode checksum line.
+        sys.stdout.buffer.write(f"{outcome.apk_sha256} *{checksum_basename}\n".encode("utf-8"))
+        return 0
     if args.json:
         report = asdict(outcome)
         for field in ("apk_sha256", "installed_apk_sha256", "candidate_apk_sha256",
