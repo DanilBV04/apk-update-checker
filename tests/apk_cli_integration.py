@@ -362,7 +362,7 @@ def exercise(root, build_tools, android_jar, *, checker, demo=False):
                   "--max-apk-bytes", str(apk_length - 1), "--json"], root)
     report = json.loads(result.stdout)
     if (result.returncode, report.get("reason"), report.get("apk_size_bytes")) != (1, "apk_too_large", apk_length):
-        raise RuntimeError(f"Expected size refusal on the verified snapshot: {report}")
+        raise RuntimeError(f"Expected size refusal before inspection: {report}")
     print("PASS: maximum APK size at boundary and for a larger signed APK")
 
     larger = root / "native-candidate.apk"

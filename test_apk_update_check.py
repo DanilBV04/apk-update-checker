@@ -899,6 +899,37 @@ class CheckerTests(unittest.TestCase):
             self.assertEqual(caught.exception.code, 2)
             self.assertIn("max_apk_bytes", error.getvalue())
 
+    def test_size_budget_refuses_before_copy_or_sdk_in_both_cli_modes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            candidate = Path(tmp) / "candidate.apk"
+            candidate.write_bytes(b"x" * 50)
+            installed = Path(tmp) / "installed.apk"
+            installed.write_bytes(b"x" * 100)
+            policy = Path(tmp) / "policy.json"
+            policy.write_text('{"max_apk_bytes": 49}', encoding="utf-8")
+            for mode in (["--inspect", str(candidate), "--max-apk-bytes", "49"],
+                         [str(installed), str(candidate), "--policy", str(policy)]):
+                with self.subTest(mode=mode), patch.object(check, "sdk_commands") as sdk, \
+                     patch.object(check, "hashed_copy") as copy, contextlib.redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(check.main([*mode, "--show-sha256", "--json"]), 1)
+                sdk.assert_not_called()
+                copy.assert_not_called()
+                result = json.loads(output.getvalue())
+                self.assertEqual((result["reason"], result["apk_size_bytes"]), ("apk_too_large", 50))
+                self.assertIsNone(result["candidate"])
+                self.assertNotIn("apk_sha256", result)
+
+    def test_early_size_check_never_accepts_an_apk_or_caps_the_installed_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            installed = Path(tmp) / "installed.apk"
+            installed.write_bytes(b"x" * 100)
+            candidate = Path(tmp) / "candidate.apk"
+            candidate.write_bytes(b"x" * 50)
+            with patch.object(check, "sdk_commands", side_effect=check.InspectionError("no SDK")) as sdk:
+                result = check.check_pair(installed, candidate, None, max_apk_bytes=50)
+            sdk.assert_called_once_with(None)
+            self.assertEqual((result.status, result.reason), ("unknown", "cannot_inspect"))
+
     def test_size_budget_includes_boundary_and_distinguishes_unknown(self):
         result = check.Result("pass", "ok", "pass", candidate=check.replace(self.same_signer, size_bytes=100))
         allowed = check.check_apk_size(result, 100)
