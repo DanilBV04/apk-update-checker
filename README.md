@@ -323,7 +323,9 @@ usage errors (exit 2, diagnostic on stderr).
 apk-update-check --inspect release.apk --max-apk-bytes 52428800
 ```
 
-A file above the limit is refused; one exactly at the limit is allowed.
+A file already above the limit is refused before copying, hashing, or
+starting Android tools. That refusal does not verify the APK's signature.
+A file at or below the limit still needs to pass the normal checks.
 The same check can compare two builds (the limit applies to the candidate)
 or be saved in a release policy as the integer `"max_apk_bytes"`. With
 `--json`, the check reports the measured `apk_size_bytes` once the file

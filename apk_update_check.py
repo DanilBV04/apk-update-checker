@@ -569,6 +569,22 @@ def check_version_name(result: Result, expected: str | None) -> Result:
     return replace(result, apk_version_name=actual)
 
 
+def apk_size_message(size: int, maximum: int) -> str:
+    return f"The APK is {size} bytes; the limit is {maximum} bytes."
+
+
+def early_apk_size_refusal(path: Path, maximum: int | None) -> Result | None:
+    # A size violation alone is sufficient to refuse. Never pass an APK here:
+    # the final check still measures the bytes actually inspected.
+    if maximum is None or not path.is_file():
+        return None
+    with stable_apk(path) as size:
+        if size > maximum:
+            return Result("refused", "apk_too_large", apk_size_message(size, maximum),
+                          apk_size_bytes=size)
+    return None
+
+
 def check_apk_size(result: Result, maximum: int | None) -> Result:
     if maximum is None or result.status != "pass" or result.candidate is None:
         return result
@@ -578,7 +594,7 @@ def check_apk_size(result: Result, maximum: int | None) -> Result:
                        message="Could not determine the APK file size.")
     if size > maximum:
         return replace(result, status="refused", reason="apk_too_large", apk_size_bytes=size,
-                       message=f"The APK is {size} bytes; the limit is {maximum} bytes.")
+                       message=apk_size_message(size, maximum))
     return replace(result, apk_size_bytes=size)
 
 
@@ -717,6 +733,8 @@ def check_pair(
         require_apk_extension(installed)
         side = "Candidate APK"
         require_apk_extension(candidate)
+        if oversized := early_apk_size_refusal(candidate, max_apk_bytes):
+            return oversized
         with ExitStack() as cleanup:
             if expected_sha256 is not None or show_sha256:
                 candidate, candidate_digest = hashed_copy(candidate, expected_sha256, cleanup)
@@ -833,6 +851,8 @@ def inspect_single(
     digest = None
     try:
         require_apk_extension(path)
+        if oversized := early_apk_size_refusal(path, max_apk_bytes):
+            return oversized
         with ExitStack() as cleanup:
             if expected_sha256 is not None or show_sha256:
                 path, digest = hashed_copy(path, expected_sha256, cleanup)
