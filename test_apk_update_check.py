@@ -157,6 +157,31 @@ class CheckerTests(unittest.TestCase):
                 self.assertIs(check.parse_test_only(manifest + suffix), expected)
         self.assertIsNone(check.parse_test_only("  E: manifest (line=1)"))
 
+    def test_application_flags_do_not_default_false_on_malformed_structure(self):
+        root = "  E: manifest (line=1)\n    E: application (line=2)\n"
+        for name in ("debuggable", "testOnly"):
+            attr = f"      A: android:{name}="
+            enabled = attr + "(type 0x12)0xffffffff\n"
+            disabled = attr + "(type 0x12)0x0\n"
+            for suffix, expected in (
+                ("", False),
+                (enabled, True),
+                (disabled, False),
+                (attr + "@0x7f010000\n", None),
+                (disabled + disabled, None),
+                ("\n" + enabled, True),
+                ("   " + enabled.lstrip(), None),
+                ("unexpected output\n" + enabled, None),
+                ("      E: meta-data (line=3)\n" + enabled, None),
+                ("      E: meta-data (line=3)\n  " + enabled, False),
+                ("    E: uses-permission (line=3)\n" + enabled, False),
+                ("      E: activity (line=3)\n        E: intent-filter (line=4)\n"
+                 "          E: action (line=5)\n            A: android:name=\"x\"\n", False),
+                ('      A: android:label="Demo"\n' + enabled, True),
+            ):
+                with self.subTest(name=name, suffix=suffix):
+                    self.assertIs(check.parse_application_boolean(root + suffix, name), expected)
+
     def test_test_only_policy_preserves_default_schema_and_refuses_unknown(self):
         for state, flag, expected in (
             (True, [], (0, "file_checks_passed")),
@@ -187,6 +212,37 @@ class CheckerTests(unittest.TestCase):
             report = json.loads(output.getvalue())
             self.assertEqual((rc, report["reason"]), expected)
             self.assertEqual("debuggable" in report["candidate"], bool(flag))
+
+    def test_debuggable_policy_reads_xmltree_even_without_badging_marker(self):
+        root = "  E: manifest (line=1)\n    E: application (line=2)\n"
+        flag = "      A: android:debuggable(0x0101000f)="
+        badging = "package: name='org.example.app' versionCode='8'\n"
+        signer = "Signer #1 certificate SHA-256 digest: " + "a" * 64
+        cases = (
+            ("", False, 0, "apk_inspected", ""),
+            (flag + "(type 0x12)0x0\n", False, 0, "apk_inspected", ""),
+            (flag + "(type 0x12)0xffffffff\n", True, 1, "debuggable_apk", ""),
+            (flag + "@0x7f010000\n", None, 2, "debuggable_unknown", ""),
+            ("unexpected output\n" + flag + "(type 0x12)0xffffffff\n", None, 2, "debuggable_unknown", ""),
+            ("\n" + flag + "(type 0x12)0xffffffff\n", True, 1, "debuggable_apk", ""),
+            (flag + "(type 0x12)0x0\n" + flag + "(type 0x12)0x0\n", None, 2, "debuggable_unknown", ""),
+            ("", True, 1, "debuggable_apk", "application-debuggable\n"),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = Path(tmp) / "candidate.apk"
+            with ZipFile(apk, "w"):
+                pass
+            for attrs, value, expected_exit, reason, extra_badging in cases:
+                with self.subTest(attrs=attrs, badging=extra_badging):
+                    responses = [subprocess.CompletedProcess([], 0, item) for item in
+                                 (root + attrs, badging + extra_badging, signer)]
+                    with patch.object(check, "sdk_commands", return_value=(["aapt"], ["apksigner"])), \
+                         patch.object(check.subprocess, "run", side_effect=responses), \
+                         contextlib.redirect_stdout(io.StringIO()) as stdout:
+                        rc = check.main(["--inspect", str(apk), "--reject-debuggable", "--json"])
+                    report = json.loads(stdout.getvalue())
+                    self.assertEqual((rc, report["reason"], report["candidate"]["debuggable"]),
+                                     (expected_exit, reason, value))
 
     def test_reported_signature_schemes_and_required_policy(self):
         v2 = "Verified using v2 scheme (APK Signature Scheme v2): true"

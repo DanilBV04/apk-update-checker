@@ -204,23 +204,47 @@ def parse_version_name(manifest: str) -> str | None:
         return None
 
 
-def parse_test_only(output: str) -> bool | None:
+def parse_application_boolean(output: str, name: str) -> bool | None:
     lines = output.splitlines()
-    apps = [i for i, line in enumerate(lines) if re.fullmatch(r"\s*E: application(?:\s+.*)?", line)]
+    roots = [(i, match[1]) for i, line in enumerate(lines)
+             if (match := re.fullmatch(r"( *)E: manifest(?: +.*)?", line))]
+    if len(roots) != 1:
+        return None
+    root, indent = roots[0]
+    app_tag = re.escape(indent + "  ") + r"E: application(?: +.*)?"
+    apps = [i for i in range(root + 1, len(lines)) if re.fullmatch(app_tag, lines[i])]
     if len(apps) != 1:
         return None
+    attribute_prefix = indent + "    A: "
+    attr_name = re.compile(re.escape(f"{attribute_prefix}android:{name}") + r"(?:\(|=|\s|$)")
     attrs = []
+    child_seen = False
     for line in lines[apps[0] + 1:]:
-        if not line.lstrip().startswith("A: "):
-            break
-        if re.match(r"\s*A: android:testOnly(?:\(|=)", line):
-            attrs.append(line)
+        if not line.strip():
+            continue
+        if line.startswith(indent + "  E: "):
+            break  # Next direct child of the manifest, not of application.
+        if line.startswith(attribute_prefix):
+            if child_seen:
+                return None  # Application attributes cannot follow child elements.
+            if attr_name.match(line):
+                attrs.append(line)
+        elif line.startswith(indent + "    E: "):
+            child_seen = True
+        elif child_seen and line.startswith(indent + "      ") and line.lstrip().startswith(("E: ", "A: ", "N: ")):
+            continue  # Descendant metadata is not an application attribute.
+        else:
+            return None  # Unexpected structure must not prove a flag absent.
     if not attrs:
-        return False
+        return False  # Both supported flags default to false when absent.
     if len(attrs) != 1:
         return None
     value = re.search(r"=\(type 0x12\)0x([0-9a-fA-F]+)(?:\s|$)", attrs[0])
     return bool(int(value[1], 16)) if value else None
+
+
+def parse_test_only(output: str) -> bool | None:
+    return parse_application_boolean(output, "testOnly")
 
 
 def parse_signer(output: str) -> str:
@@ -401,9 +425,11 @@ def inspect_with_tools(path: Path, commands: tuple[list[str], list[str]], tool_t
     application_id, version = parse_badging(badging)
     verification = run([*signer, "verify", "--verbose", "--print-certs", apk], "APK signature verifier", True)
     certificate = parse_signer(verification)
+    debuggable = parse_application_boolean(manifest, "debuggable")
+    if any(line.strip() == "application-debuggable" for line in badging.splitlines()):
+        debuggable = True  # A positive badging result must still refuse under the policy.
     return Apk(application_id, version, certificate, parse_min_sdk(badging),
-               read_native_abis(path), parse_target_sdk(badging),
-               any(line.strip() == "application-debuggable" for line in badging.splitlines()),
+               read_native_abis(path), parse_target_sdk(badging), debuggable,
                parse_signature_schemes(verification), parse_test_only(manifest),
                parse_declared_permissions(manifest), version_name=parse_version_name(manifest))
 

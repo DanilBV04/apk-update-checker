@@ -225,7 +225,7 @@ Use `--minimum-target-sdk 35` in a release check to require the candidate (or a 
 
 ### Optional: reject apps that enable debugging
 
-Add `--reject-debuggable` to refuse a candidate or single inspected APK whose manifest enables app debugging, even if the package and signer match. This checks the Android debug flag, not how the APK was built or whether its signer is trusted. With the flag, JSON reports each inspected APK’s `debuggable` value. The installed-build APK is not rejected for being debuggable.
+Add `--reject-debuggable` to refuse a candidate or single inspected APK whose manifest enables app debugging, even if the package and signer match. This checks the Android debug flag, not how the APK was built or whether its signer is trusted. With the flag, JSON reports each inspected APK’s `debuggable` value. If the manifest flag cannot be resolved (for example, it is a resource reference and the tools provide no positive debug finding), the checker returns `debuggable_unknown` instead of assuming it is off. The installed-build APK is not rejected for being debuggable.
 
 ### Optional: require modern APK signing
 
