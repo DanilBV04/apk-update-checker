@@ -150,22 +150,33 @@ def check_manifest_tree(output: str) -> None:
 
 
 def parse_declared_permissions(output: str) -> tuple[str, ...] | None:
-    root = re.search(r"(?m)^( *)E: manifest(?:\s|\(|$)", output)
-    if root is None:
+    lines = output.splitlines()
+    roots = [(i, match[1]) for i, line in enumerate(lines)
+             if (match := re.fullmatch(r"( *)E: manifest(?: +.*)?", line))]
+    if len(roots) != 1:
         return None
-    indent = root[1] + "  "
-    tag = re.compile(re.escape(indent) + r"E: uses-permission(?:-sdk-(?:23|m))?(?:\s|\(|$)")
-    name = re.compile(re.escape(indent) + r'  A: android:name(?:\([^)]+\))?="([A-Za-z0-9_.]+)"(?:\s|$)')
+    root, indent = roots[0]
+    indent += "  "
+    tag = re.compile(re.escape(indent) + r"E: uses-permission(?:-sdk-(?:23|m))?(?: +.*)?")
+    permission_tag = re.compile(r"E:\s*uses-permission(?:[-\s(]|$)")
+    name = re.compile(re.escape(indent) + r'  A: android:name(?:\([^)]+\))?="([A-Za-z0-9_.]+)"(?: \(Raw: "\1"\))?')
+    name_attr = re.compile(r"A:\s*android:name(?:\(|=|\s|$)")
     current = None
     found = set()
-    for line in output[root.end():].splitlines():
-        if line.lstrip().startswith("E: "):
+    for line in lines[root + 1:]:
+        stripped = line.lstrip()
+        if permission_tag.match(stripped) and not tag.fullmatch(line):
+            return None
+        if stripped.startswith("E: "):
             if current is not None:
                 if len(current) != 1:
                     return None
                 found.add(current[0])
-            current = [] if tag.match(line) else None
-        elif current is not None and (match := name.match(line)):
+            current = [] if tag.fullmatch(line) else None
+        elif current is not None and name_attr.match(stripped):
+            match = name.fullmatch(line)
+            if match is None:
+                return None
             current.append(match[1])
     if current is not None:
         if len(current) != 1:

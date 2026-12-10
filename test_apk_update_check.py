@@ -146,6 +146,61 @@ class CheckerTests(unittest.TestCase):
         self.assertEqual(check.parse_declared_permissions(manifest), ("android.permission.CAMERA",))
         self.assertIsNone(check.parse_declared_permissions(manifest + "    E: uses-permission (line=6)\n"))
 
+    def test_permission_inventory_rejects_ambiguous_manifest_output(self):
+        root = '  E: manifest (line=1)\n'
+        tag = '    E: uses-permission (line=2)\n'
+        name = '      A: android:name(0x01010003)="android.permission.CAMERA"\n'
+        app = '    E: application (line=3)\n'
+        cam = ("android.permission.CAMERA",)
+        cases = (
+            (root + app, ()),
+            (root + tag + name + app, cam),
+            (root + tag + name.rstrip() + ' (Raw: "android.permission.CAMERA")\n' + app, cam),
+            (root + tag.replace("uses-permission", "uses-permission-sdk-23") + name, cam),
+            (root + tag.replace("uses-permission", "uses-permission-sdk-m") + name, cam),
+            (root + tag + name + tag + name, cam),
+            (root + tag.replace("uses-permission", "permission") + name + app, ()),
+            (root + app + '      E: meta-data (line=4)\n'
+             '        A: android:name="android.permission.CAMERA"\n', ()),
+            (root + " " + tag + name + app, None),
+            (root + "\t" + tag.lstrip() + name + app, None),
+            (root + tag.replace("uses-permission", "uses-permission-sdk-99") + name, None),
+            (root + tag + app, None),
+            (root + tag + "      A: android:name(0x01010003)=@0x7f010001\n", None),
+            (root + tag + name + "      A: android:name(0x01010003)=@0x7f010001\n", None),
+            (root + tag + name + " " + name, None),
+            (root + tag + name.rstrip() + ' (Raw: "android.permission.RECORD_AUDIO")\n', None),
+            (root + tag + name + root, None),
+            (tag + name, None),
+            (root + app + "  " + tag + "  " + name, None),
+            (root + tag + name.replace("CAMERA", "RECORD_AUDIO") + tag + name,
+             ("android.permission.CAMERA", "android.permission.RECORD_AUDIO")),
+        )
+        for manifest, expected in cases:
+            with self.subTest(manifest=manifest):
+                self.assertEqual(check.parse_declared_permissions(manifest), expected)
+
+    def test_permission_policy_refuses_unrecognized_permission_structure(self):
+        manifest = ("  E: manifest (line=1)\n"
+                    "     E: uses-permission (line=2)\n"
+                    '       A: android:name="android.permission.CAMERA"\n'
+                    "    E: application (line=3)\n")
+        badging = "package: name='org.example.app' versionCode='8'\n"
+        signer = "Signer #1 certificate SHA-256 digest: " + "a" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = Path(tmp) / "candidate.apk"
+            with ZipFile(apk, "w"):
+                pass
+            responses = [subprocess.CompletedProcess([], 0, item) for item in
+                         (manifest, badging, signer)]
+            with patch.object(check, "sdk_commands", return_value=(["aapt"], ["apksigner"])), \
+                 patch.object(check.subprocess, "run", side_effect=responses), \
+                 contextlib.redirect_stdout(io.StringIO()) as stdout:
+                rc = check.main(["--inspect", str(apk), "--deny-permission",
+                                 "android.permission.CAMERA", "--json"])
+            report = json.loads(stdout.getvalue())
+            self.assertEqual((rc, report["reason"]), (2, "permissions_unknown"))
+
     def test_test_only_manifest_reads_application_flag(self):
         manifest = "  E: manifest (line=1)\n    E: application (line=2)\n"
         attr = "      A: android:testOnly(0x01010272)="
