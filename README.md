@@ -102,8 +102,7 @@ a file from an untrusted source is not proof of authenticity.
 ### Create a checksum file for a verified release
 
 ```sh
-apk-update-check --inspect "release candidate.apk" --emit-sha256sum > SHA256SUMS
-apk-update-check --inspect "release candidate.apk" --checksum-file SHA256SUMS
+apk-update-check --inspect "release candidate.apk" --emit-sha256sum > SHA256SUMS.new && apk-update-check --inspect "release candidate.apk" --checksum-file SHA256SUMS.new
 ```
 
 The first command writes one UTF-8 GNU binary-mode checksum line for the
@@ -111,7 +110,12 @@ bytes that passed inspection. It uses the original basename, not a full
 path. It accepts spaces and printable Unicode, but rejects control
 characters, slashes, and backslashes in the basename. On failure no
 checksum is printed, diagnostics go to stderr, and the exit status is
-nonzero. Check that status before publishing a redirected checksum file.
+nonzero. Use a fresh staging filename, such as `SHA256SUMS.new` above.
+Redirecting straight to `SHA256SUMS` can erase an existing manifest before the
+checker even starts. Replace a published manifest only after both commands pass
+and only if you intend to replace its contents: the new file describes just one
+APK, not the other files listed in a multi-file manifest.
+
 Use a shell that preserves UTF-8 when redirecting, such as PowerShell 7.4+
 or a POSIX shell.
 
