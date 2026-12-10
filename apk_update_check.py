@@ -218,11 +218,23 @@ def parse_application_boolean(output: str, name: str) -> bool | None:
     attribute_prefix = indent + "    A: "
     attr_name = re.compile(re.escape(f"{attribute_prefix}android:{name}") + r"(?:\(|=|\s|$)")
     attrs = []
+    child_seen = False
     for line in lines[apps[0] + 1:]:
-        if not line.startswith(attribute_prefix):
-            break
-        if attr_name.match(line):
-            attrs.append(line)
+        if not line.strip():
+            continue
+        if line.startswith(indent + "  E: "):
+            break  # Next direct child of the manifest, not of application.
+        if line.startswith(attribute_prefix):
+            if child_seen:
+                return None  # Application attributes cannot follow child elements.
+            if attr_name.match(line):
+                attrs.append(line)
+        elif line.startswith(indent + "    E: "):
+            child_seen = True
+        elif child_seen and line.startswith(indent + "      ") and line.lstrip().startswith(("E: ", "A: ", "N: ")):
+            continue  # Descendant metadata is not an application attribute.
+        else:
+            return None  # Unexpected structure must not prove a flag absent.
     if not attrs:
         return False  # Both supported flags default to false when absent.
     if len(attrs) != 1:
