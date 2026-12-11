@@ -53,6 +53,52 @@ class CheckerTests(unittest.TestCase):
         self.assertIsNone(check.parse_min_sdk("sdkVersion:'Preview'"))
         self.assertIsNone(check.parse_min_sdk("sdkVersion:'26'\nsdkVersion:'28'"))
 
+    def test_min_sdk_missing_badging_does_not_override_manifest_declaration(self):
+        root = "  E: manifest (line=1)\n    E: uses-sdk (line=2)\n"
+        attr = "      A: android:minSdkVersion(0x0101020c)="
+        manifest = root + attr + "(type 0x10)0x1c\n"
+        cases = (
+            ("", "", 1),
+            ("", root, 1),
+            ("", manifest, None),
+            ("", root + attr + "@0x7f010000", None),
+            ("", root + attr + '"Preview"', None),
+            ("sdkVersion:'28'", manifest, 28),
+            (" sdkVersion:'28'", manifest, None),
+            ("sdkVersion:'28'\n sdkVersion:'29'", manifest, None),
+            ("sdkVersion:'Preview'", manifest, None),
+            ("sdkVersion:'0'", manifest, None),
+            ("", root + "      A: android:targetSdkVersion=(type 0x10)0x23", 1),
+            ("", root + "      A: android:minSdkVersionExtra=0", 1),
+        )
+        for badging, tree, expected in cases:
+            with self.subTest(badging=badging, manifest=tree):
+                self.assertEqual(check.parse_min_sdk(badging, tree), expected)
+
+    def test_device_api_requires_evidence_for_declared_minimum(self):
+        root = "  E: manifest (line=1)\n    E: uses-sdk (line=2)\n"
+        attr = "      A: android:minSdkVersion(0x0101020c)=(type 0x10)0x1c\n"
+        badging = "package: name='org.example.app' versionCode='8'\n"
+        signer = "Signer #1 certificate SHA-256 digest: " + "a" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = Path(tmp) / "candidate.apk"
+            with ZipFile(apk, "w"):
+                pass
+            for tree, metadata, expected in (
+                (root + attr, badging, (2, "minimum_sdk_unknown")),
+                (root + attr, badging + "sdkVersion:'28'\n", (1, "device_api_too_low")),
+                (root, badging, (0, "apk_inspected")),
+            ):
+                with self.subTest(tree=tree, metadata=metadata):
+                    responses = [subprocess.CompletedProcess([], 0, item) for item in
+                                 (tree, metadata, signer)]
+                    with patch.object(check, "sdk_commands", return_value=(["aapt"], ["apksigner"])), \
+                         patch.object(check.subprocess, "run", side_effect=responses), \
+                         contextlib.redirect_stdout(io.StringIO()) as stdout:
+                        rc = check.main(["--inspect", str(apk), "--device-api", "24", "--json"])
+                    report = json.loads(stdout.getvalue())
+                    self.assertEqual((rc, report["reason"]), expected)
+
     def test_target_sdk_parser_and_required_floor(self):
         self.assertEqual(check.parse_target_sdk("targetSdkVersion:'28'"), 28)
         for badging in ("", "targetSdkVersion:'Preview'", "targetSdkVersion:'0'",

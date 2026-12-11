@@ -108,9 +108,13 @@ def standard_version_code(value: str) -> int:
     return int(value)
 
 
-def parse_min_sdk(badging: str) -> int | None:
-    lines = [line for line in badging.splitlines() if line.startswith("sdkVersion:")]
+def parse_min_sdk(badging: str, manifest: str = "") -> int | None:
+    lines = [line for line in badging.splitlines() if line.lstrip().startswith("sdkVersion:")]
     if not lines:
+        # Android defaults to API 1 only when no minimum is declared.
+        # Missing badging evidence must not override an explicit declaration.
+        if re.search(r"(?m)^\s*A:\s*android:minSdkVersion(?:\(|=|\s|$)", manifest):
+            return None
         return 1
     if len(lines) != 1:
         return None
@@ -439,7 +443,7 @@ def inspect_with_tools(path: Path, commands: tuple[list[str], list[str]], tool_t
     debuggable = parse_application_boolean(manifest, "debuggable")
     if any(line.strip() == "application-debuggable" for line in badging.splitlines()):
         debuggable = True  # A positive badging result must still refuse under the policy.
-    return Apk(application_id, version, certificate, parse_min_sdk(badging),
+    return Apk(application_id, version, certificate, parse_min_sdk(badging, manifest),
                read_native_abis(path), parse_target_sdk(badging), debuggable,
                parse_signature_schemes(verification), parse_test_only(manifest),
                parse_declared_permissions(manifest), version_name=parse_version_name(manifest))

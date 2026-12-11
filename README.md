@@ -194,7 +194,7 @@ If you know the device’s Android API level, pass the integer with `--device-ap
 python apk_update_check.py installed.apk candidate.apk --device-api 34
 ```
 
-This checks the candidate’s [declared minimum Android API](https://developer.android.com/guide/topics/manifest/uses-sdk-element), not its target API. It refuses an otherwise matching update when the minimum is above the supplied level (`device_api_too_low`). If the minimum can’t be interpreted as a number, it returns `minimum_sdk_unknown`. This is not a general device compatibility check; it does not check required hardware or perform an install.
+This checks the candidate’s [declared minimum Android API](https://developer.android.com/guide/topics/manifest/uses-sdk-element), not its target API. It refuses an otherwise matching update when the minimum is above the supplied level (`device_api_too_low`). If the minimum can’t be interpreted as a number, it returns `minimum_sdk_unknown`. The checker also returns unknown when the manifest declares a minimum but the badging output omits it; the Android default of API 1 is used only when no minimum declaration is detected. This is not a general device compatibility check; it does not check required hardware or perform an install.
 
 ### Check packaged native libraries against device ABIs
 
