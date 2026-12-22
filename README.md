@@ -13,7 +13,7 @@ Two APKs can have the same name and still be the wrong files for an update. This
 It checks three things:
 
 - **Same app:** both APKs declare the same Android application ID.
-- **Same signer:** Android’s `apksigner` verifies both files, and their signing certificates match.
+- **Same signer:** Android’s `apksigner` verifies both files, and their signing certificates match. The reported signer count must agree with the numbered certificate digests; incomplete or ambiguous evidence cannot pass.
 - **Newer build:** the candidate has a higher `versionCode`. The version name you see in the app doesn’t count.
 
 The checker reads local files. It doesn’t install anything, connect to a phone, or upload the APKs.

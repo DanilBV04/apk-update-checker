@@ -79,7 +79,7 @@ class CheckerTests(unittest.TestCase):
         root = "  E: manifest (line=1)\n    E: uses-sdk (line=2)\n"
         attr = "      A: android:minSdkVersion(0x0101020c)=(type 0x10)0x1c\n"
         badging = "package: name='org.example.app' versionCode='8'\n"
-        signer = "Signer #1 certificate SHA-256 digest: " + "a" * 64
+        signer = "Number of signers: 1\nSigner #1 certificate SHA-256 digest: " + "a" * 64
         with tempfile.TemporaryDirectory() as tmp:
             apk = Path(tmp) / "candidate.apk"
             with ZipFile(apk, "w"):
@@ -232,7 +232,7 @@ class CheckerTests(unittest.TestCase):
                     '       A: android:name="android.permission.CAMERA"\n'
                     "    E: application (line=3)\n")
         badging = "package: name='org.example.app' versionCode='8'\n"
-        signer = "Signer #1 certificate SHA-256 digest: " + "a" * 64
+        signer = "Number of signers: 1\nSigner #1 certificate SHA-256 digest: " + "a" * 64
         with tempfile.TemporaryDirectory() as tmp:
             apk = Path(tmp) / "candidate.apk"
             with ZipFile(apk, "w"):
@@ -318,7 +318,7 @@ class CheckerTests(unittest.TestCase):
         root = "  E: manifest (line=1)\n    E: application (line=2)\n"
         flag = "      A: android:debuggable(0x0101000f)="
         badging = "package: name='org.example.app' versionCode='8'\n"
-        signer = "Signer #1 certificate SHA-256 digest: " + "a" * 64
+        signer = "Number of signers: 1\nSigner #1 certificate SHA-256 digest: " + "a" * 64
         cases = (
             ("", False, 0, "apk_inspected", ""),
             (flag + "(type 0x12)0x0\n", False, 0, "apk_inspected", ""),
@@ -432,13 +432,47 @@ class CheckerTests(unittest.TestCase):
 
     def test_signer_shape_and_count(self):
         line = "Signer #1 certificate SHA-256 digest: " + "A" * 64
-        self.assertEqual(check.parse_signer(line), "a" * 64)
         second = "Signer #2 certificate SHA-256 digest: " + "B" * 64
+        single = "Number of signers: 1\n" + line
+        self.assertEqual(check.parse_signer(single), "a" * 64)
         with self.assertRaises(check.UnsupportedSigners):
-            check.parse_signer(line + "\n" + second)
-        for bad in ("", line + "\n" + line.replace("#1", "#2"), line[:-1] + "Z"):
-            with self.subTest(bad=bad), self.assertRaises(check.InspectionError):
+            check.parse_signer("Number of signers: 2\n" + line + "\n" + second)
+        for bad in ("", line, "Number of signers: 2\n" + line,
+                    "Number of signers: 0\n" + line,
+                    "Number of signers: ?\n" + line,
+                    single + "\nNumber of signers: 1",
+                    single + "\nNumber of signers: 2",
+                    single + "\n  " + second,
+                    single.replace("#1", "#2"), single[:-1] + "Z",
+                    "Number of signers: 2\n" + line + "\n" + line):
+            with self.subTest(bad=bad), self.assertRaises(check.InspectionError) as caught:
                 check.parse_signer(bad)
+            self.assertNotIsInstance(caught.exception, check.UnsupportedSigners)
+
+    def test_incomplete_signer_evidence_stops_inspection(self):
+        manifest = "E: manifest (line=1)\n"
+        badging = "package: name='org.example.app' versionCode='8'\n"
+        line = "Signer #1 certificate SHA-256 digest: " + "a" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = Path(tmp) / "candidate.apk"
+            with ZipFile(apk, "w"):
+                pass
+            for signer, expected in (
+                ("Number of signers: 1\n" + line, (0, "apk_inspected")),
+                ("Number of signers: 2\n" + line, (2, "cannot_inspect")),
+                (line, (2, "cannot_inspect")),
+            ):
+                with self.subTest(signer=signer):
+                    responses = [subprocess.CompletedProcess([], 0, item) for item in
+                                 (manifest, badging, signer)]
+                    with patch.object(check, "sdk_commands", return_value=(["aapt"], ["apksigner"])), \
+                         patch.object(check.subprocess, "run", side_effect=responses), \
+                         contextlib.redirect_stdout(io.StringIO()) as stdout:
+                        rc = check.main(["--inspect", str(apk), "--json"])
+                    report = json.loads(stdout.getvalue())
+                    self.assertEqual((rc, report["reason"]), expected)
+                    if rc != 0:
+                        self.assertIsNone(report["candidate"])
 
     def test_compare_refuses_wrong_package_signer_and_downgrade(self):
         for apk, reason in [(check.Apk("org.example.other", 8, "a" * 64), "package_mismatch"),
