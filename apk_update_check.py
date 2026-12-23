@@ -263,12 +263,26 @@ def parse_test_only(output: str) -> bool | None:
 
 
 def parse_signer(output: str) -> str:
-    values = re.findall(r"(?m)^Signer #\d+ certificate SHA-256 digest: ([^\r\n]+)$", output)
-    if len(values) > 1 and all(DIGEST.fullmatch(value.strip()) for value in values):
+    # --verbose reports the number of verified signers; --print-certs emits
+    # numbered certificate digests. Both must agree before trusting identity.
+    lines = output.splitlines()
+    counts = [line for line in lines if line.lstrip().startswith("Number of signers:")]
+    count = re.fullmatch(r"Number of signers: ([1-9][0-9]{0,9})", counts[0]) if len(counts) == 1 else None
+    if count is None:
+        raise InspectionError("Expected one verified signer count.")
+    digests = [line for line in lines if line.lstrip().startswith("Signer #")
+               and "certificate SHA-256 digest" in line]
+    if int(count[1]) != len(digests):
+        raise InspectionError("Verified signer count does not match the certificate digests.")
+    values = []
+    for number, line in enumerate(digests, start=1):
+        match = re.fullmatch(rf"Signer #{number} certificate SHA-256 digest: ([0-9a-fA-F]{{64}})", line)
+        if match is None:
+            raise InspectionError("Invalid or ambiguous verified signer certificate evidence.")
+        values.append(match[1].lower())
+    if len(values) > 1:
         raise UnsupportedSigners("Multiple verified signing certificates; only single-signer APKs are supported.")
-    if len(values) != 1 or not DIGEST.fullmatch(values[0].strip()):
-        raise InspectionError("Expected exactly one verified signing certificate.")
-    return values[0].strip().lower()
+    return values[0]
 
 
 def parse_signature_schemes(output: str) -> tuple[str, ...] | None:
