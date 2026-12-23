@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -539,14 +540,28 @@ def checksum_output_basename(name: str) -> str:
     return name
 
 
+def read_regular_file(path: Path, limit: int) -> bytes:
+    """Read at most limit + 1 bytes without accepting a pipe or device."""
+    if not path.is_file():
+        raise OSError("Expected a regular file")
+    # On POSIX, a file replaced by a FIFO after is_file() must not block open.
+    # Validate the opened descriptor as well; do not rely on pathname metadata.
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("Expected a regular file")
+        with os.fdopen(fd, "rb", closefd=False) as source:
+            return source.read(limit + 1)
+    finally:
+        os.close(fd)
+
+
 def load_checksum_file(path: Path, apk_basename: str) -> str:
     """Read one exact basename from a trusted GNU-style SHA256SUMS file."""
     limit = 1024 * 1024
     try:
-        if not path.is_file():
-            raise OSError
-        with path.open("rb") as source:
-            raw = source.read(limit + 1)
+        raw = read_regular_file(path, limit)
     except OSError:
         raise argparse.ArgumentTypeError("could not read a regular checksum file") from None
     if len(raw) > limit:
@@ -1024,10 +1039,9 @@ def apply_policy(parser: argparse.ArgumentParser, args: argparse.Namespace) -> N
     if args.check_setup:
         parser.error("--check-setup does not take --policy")
     try:
-        with args.policy.open("rb") as source:
-            payload = source.read(MAX_POLICY_BYTES + 1)
+        payload = read_regular_file(args.policy, MAX_POLICY_BYTES)
     except OSError:
-        parser.error("--policy could not be read")
+        parser.error("--policy could not be read; provide a regular local file")
     if len(payload) > MAX_POLICY_BYTES:
         parser.error("--policy must be at most 64 KiB")
     try:
