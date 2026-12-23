@@ -4,6 +4,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 from argparse import ArgumentTypeError
 from pathlib import Path
 import tempfile
@@ -1110,6 +1111,47 @@ class CheckerTests(unittest.TestCase):
         self.assertEqual(check.report_declared_permissions(empty).declared_permissions, ())
         refused = check.replace(empty, status="refused")
         self.assertIs(check.report_declared_permissions(refused), refused)
+
+    def test_policy_and_checksum_require_regular_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for path in (Path(tmp), Path(tmp) / "missing.json"):
+                for args, message in ((["--validate-policy", str(path)], "policy could not be read"),
+                                      (["--inspect", "one.apk", "--checksum-file", str(path)],
+                                       "could not read a regular checksum file")):
+                    with self.subTest(path=path, args=args), patch.object(check, "sdk_commands") as sdk, \
+                         contextlib.redirect_stderr(io.StringIO()) as error, self.assertRaises(SystemExit) as caught:
+                        check.main(args)
+                    self.assertEqual(caught.exception.code, 2)
+                    self.assertIn(message, error.getvalue())
+                    sdk.assert_not_called()
+
+    def test_regular_file_read_is_bounded_and_checks_opened_descriptor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "regular.txt"
+            path.write_bytes(b"abcde")
+            self.assertEqual(check.read_regular_file(path, 3), b"abcd")
+            self.assertEqual(check.read_regular_file(path, 5), b"abcde")
+            # Simulate the path check succeeding before a nonregular descriptor is returned.
+            with patch.object(check.os, "fstat", return_value=type("Stat", (), {"st_mode": 0o010000})()):
+                with self.assertRaisesRegex(OSError, "regular file"):
+                    check.read_regular_file(path, 5)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "POSIX named pipes are unavailable")
+    def test_named_pipe_inputs_do_not_block_cli(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pipe = Path(tmp) / "configuration.fifo"
+            os.mkfifo(pipe)
+            script = Path(check.__file__).resolve()
+            for args, message in ((["--validate-policy", str(pipe)], "policy could not be read"),
+                                  (["old.apk", "new.apk", "--policy", str(pipe)], "policy could not be read"),
+                                  (["--inspect", "one.apk", "--checksum-file", str(pipe)],
+                                   "could not read a regular checksum file")):
+                with self.subTest(args=args):
+                    result = subprocess.run([sys.executable, str(script), *args],
+                                            capture_output=True, text=True, timeout=5)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn(message, result.stderr)
+                    self.assertEqual(result.stdout, "")
 
     def test_validate_policy_checks_config_without_android_or_apks(self):
         with tempfile.TemporaryDirectory() as tmp:

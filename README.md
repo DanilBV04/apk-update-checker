@@ -95,7 +95,8 @@ apk-update-check --inspect new.apk --checksum-file SHA256SUMS
 The file must use GNU-style SHA-256 lines (the two-space filename separator
 or the binary ` *` separator). The selected filename must match the APK's
 basename exactly, including case; rename the APK back if needed. Missing or
-duplicate matches are usage errors. The checker doesn't open any other
+duplicate matches are usage errors. Supply a regular local checksum file, not a
+pipe or device. The checker doesn't open any other
 filenames listed in the manifest. Use a checksum file you already trust:
 a file from an untrusted source is not proof of authenticity.
 
@@ -317,7 +318,9 @@ before installing Android tools or building an APK. This validates only the
 policy file; it does not check an APK or whether the file's rules are appropriate
 for your app. Comparison-only rules still require two APKs when the policy is
 used. Add `--json` for a successful `policy_valid` result. Invalid policies are
-usage errors (exit 2, diagnostic on stderr).
+usage errors (exit 2, diagnostic on stderr). Supply a regular local JSON file
+rather than a named pipe or device; the checker rejects these inputs before
+invoking Android tools. The policy size limit remains 64 KiB.
 
 ### Keep releases within a file-size budget
 
