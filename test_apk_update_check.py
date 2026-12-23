@@ -408,6 +408,46 @@ class CheckerTests(unittest.TestCase):
                 rc = check.main(["old.apk", "new.apk", "--require-modern-signature", "--json"])
             self.assertEqual((rc, json.loads(output.getvalue())["reason"]), expected)
 
+    def test_malformed_known_scheme_evidence_is_unknown(self):
+        v1 = "Verified using v1 scheme (JAR signing): true"
+        v2 = "Verified using v2 scheme (APK Signature Scheme v2): true"
+        v3 = "Verified using v3 scheme (APK Signature Scheme v3): false"
+        for malformed in (v2 + " trailing text", v2.replace("true", "false trailing text"),
+                          v3.replace("false", "unknown"), "Verified using v2 scheme", v2.replace("using v2", "using  v2"),
+                          "Verified using v3.1 scheme (APK Signature Scheme v3.1): ?"):
+            with self.subTest(malformed=malformed):
+                self.assertIsNone(check.parse_signature_schemes(v2 + "\n" + malformed))
+        self.assertEqual(check.parse_signature_schemes(v1 + "\n" + v2 + "\n" + v3 +
+                         "\nVerified using v4 scheme (APK Signature Scheme v4): false"), ("v1", "v2"))
+        self.assertEqual(check.parse_signature_schemes(v1 + "\n" + v2.replace("true", "false")), ("v1",))
+
+    def test_modern_signature_policy_cannot_pass_conflicting_verifier_output(self):
+        manifest = "E: manifest (line=1)\n"
+        badging = "package: name='org.example.app' versionCode='8'\n"
+        signer = "Number of signers: 1\nSigner #1 certificate SHA-256 digest: " + "a" * 64
+        v2 = "Verified using v2 scheme (APK Signature Scheme v2): true"
+        conflict = "Verified using v2 scheme (APK Signature Scheme v2): false trailing text"
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = Path(tmp) / "candidate.apk"
+            with ZipFile(apk, "w"):
+                pass
+            for report, flags, expected in (
+                (signer + "\n" + v2, ["--require-modern-signature"], (0, "apk_inspected")),
+                (signer + "\n" + v2 + "\n" + conflict, ["--require-modern-signature"], (2, "signature_scheme_unknown")),
+                (signer + "\n" + v2 + "\n" + conflict, [], (0, "apk_inspected")),
+            ):
+                with self.subTest(expected=expected, flags=flags):
+                    responses = [subprocess.CompletedProcess([], 0, item) for item in
+                                 (manifest, badging, report)]
+                    with patch.object(check, "sdk_commands", return_value=(["aapt"], ["apksigner"])), \
+                         patch.object(check.subprocess, "run", side_effect=responses), \
+                         contextlib.redirect_stdout(io.StringIO()) as output:
+                        rc = check.main(["--inspect", str(apk), *flags, "--json"])
+                    result = json.loads(output.getvalue())
+                    self.assertEqual((rc, result["reason"]), expected)
+                    if expected[0] == 2:
+                        self.assertIsNone(result["candidate"]["signature_schemes"])
+
     def test_native_abi_check_uses_standard_library_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
             apk = Path(tmp) / "native-fixture.apk"

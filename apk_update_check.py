@@ -289,12 +289,15 @@ def parse_signer(output: str) -> str:
 def parse_signature_schemes(output: str) -> tuple[str, ...] | None:
     observed = {}
     pattern = r"Verified using (v(?:1|2|3(?:\.1)?)) scheme \([^)]*\): (true|false)"
+    known_heading = r"Verified\s+using\s+v(?:1|2|3(?:\.1)?)(?=\s|$)"
     for line in output.splitlines():
-        match = re.fullmatch(pattern, line.strip())
-        if match:
-            if match[1] in observed:
-                return None
-            observed[match[1]] = match[2] == "true"
+        line = line.strip()
+        if not re.match(known_heading, line):
+            continue  # Ignore unrelated records, including unrecognized schemes.
+        match = re.fullmatch(pattern, line)
+        if match is None or match[1] in observed:
+            return None  # Malformed or duplicate known evidence cannot establish a scheme.
+        observed[match[1]] = match[2] == "true"
     if not any(scheme in observed for scheme in ("v2", "v3", "v3.1")):
         return None
     return tuple(scheme for scheme in ("v1", "v2", "v3", "v3.1") if observed.get(scheme))
