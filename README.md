@@ -223,6 +223,8 @@ Use `--reject-min-sdk-increase` when a release must keep supporting the minimum 
 
 Use `--minimum-target-sdk 35` in a release check to require the candidate (or a single `--inspect` APK) to target Android API 35 or newer. Pick the level your project requires. This is about the app’s target platform behavior, not the oldest device it can run on. `--device-api` still checks the app’s separate minimum Android API. If Build Tools do not report a numeric target, the checker cannot pass this check. With the flag, inspected APKs in JSON also report `target_sdk` (an integer or `null`).
 
+Use `--reject-target-sdk-decrease` when a newer release must not lower the target Android API of the trusted baseline APK. Equal or higher targets pass this policy; a decrease returns `target_sdk_decreased` and missing or ambiguous numeric evidence for either APK returns `target_sdk_unknown`. Both APKs then report `target_sdk` in JSON. This comparison-only policy is independent of `--minimum-target-sdk`: use both when you need an absolute minimum as well as a baseline-relative check. It does not imply general compatibility or an install test.
+
 ### Optional: reject apps that enable debugging
 
 Add `--reject-debuggable` to refuse a candidate or single inspected APK whose manifest enables app debugging, even if the package and signer match. This checks the Android debug flag, not how the APK was built or whether its signer is trusted. With the flag, JSON reports each inspected APK’s `debuggable` value. If the manifest flag cannot be resolved (for example, it is a resource reference and the tools provide no positive debug finding), the checker returns `debuggable_unknown` instead of assuming it is off. The installed-build APK is not rejected for being debuggable.
@@ -248,7 +250,7 @@ Use the exit code to decide whether to proceed. Use the JSON `reason`, not the h
 | Exit code | `status` | `reason` values |
 | --- | --- | --- |
 | 0 | `pass` | `file_checks_passed` (APK comparison), `setup_ready` (setup only), `apk_inspected` (one APK only) |
-| 1 | `refused` | `package_mismatch`, `unexpected_application_id`, `unexpected_signer`, `signer_mismatch`, `not_newer`, `unexpected_installed_version_code`, `unexpected_version_code`, `device_api_too_low`, `device_abi_mismatch`, `target_sdk_too_low`, `debuggable_apk`, `modern_signature_required`, `invalid_signature`, `checksum_mismatch` |
+| 1 | `refused` | `package_mismatch`, `unexpected_application_id`, `unexpected_signer`, `signer_mismatch`, `not_newer`, `unexpected_installed_version_code`, `unexpected_version_code`, `device_api_too_low`, `device_abi_mismatch`, `target_sdk_too_low`, `target_sdk_decreased`, `debuggable_apk`, `modern_signature_required`, `invalid_signature`, `checksum_mismatch` |
 | 2 | `unknown` | `cannot_inspect`, `checksum_unavailable`, `setup_unavailable`, `unsupported_signers`, `unsupported_split`, `minimum_sdk_unknown`, `target_sdk_unknown`, `debuggable_unknown`, `signature_scheme_unknown`, `native_abi_unknown`, `tool_timeout` |
 
 With `--json`, checks write one object to standard output with the keys `status`, `reason`, `message`, `installed`, and `candidate`. Each inspected APK is represented by an object with `application_id`, `version_code` (an integer), `certificate_sha256` (a lowercase hex string), `min_sdk` (an integer or `null` if unknown), and `native_abis` (a sorted list of the standard packaged ABI names). An APK that wasn’t successfully inspected is represented by `null`, even if the other APK was inspected. Both fields are `null` in setup mode.
@@ -298,7 +300,7 @@ apk-update-check old.apk new.apk --policy release-policy.json --expected-version
 
 All fields are optional, but the file must contain at least one. The six keys
 above work with either comparison or `--inspect`. For comparison only, you can
-also set `reject_min_sdk_increase` and `reject_native_abi_loss` to JSON booleans.
+also set `reject_min_sdk_increase`, `reject_target_sdk_decrease`, and `reject_native_abi_loss` to JSON booleans.
 Set only the rules you need. Keep per-build values such as exact version codes
 and file checksums on the command line. A CLI flag can add a check, but cannot
 silently replace a different app ID, signer, or target API from the file. Unknown

@@ -128,7 +128,7 @@ def parse_min_sdk(badging: str, manifest: str = "") -> int | None:
 
 
 def parse_target_sdk(badging: str) -> int | None:
-    lines = [line for line in badging.splitlines() if line.startswith("targetSdkVersion:")]
+    lines = [line for line in badging.splitlines() if line.lstrip().startswith("targetSdkVersion:")]
     match = re.fullmatch(r"targetSdkVersion:'([0-9]{1,10})'", lines[0]) if len(lines) == 1 else None
     if not match:
         return None
@@ -779,7 +779,7 @@ def check_pair(
     denied_permissions: set[str] | None = None, show_permissions: bool = False,
     allowed_permissions: set[str] | None = None,
     max_apk_bytes: int | None = None, expected_version_name: str | None = None,
-    max_apk_growth_bytes: int | None = None,
+    max_apk_growth_bytes: int | None = None, reject_target_sdk_decrease: bool = False,
 ) -> Result:
     before = after = None
     installed_digest = candidate_digest = None
@@ -840,6 +840,13 @@ def check_pair(
                     if after.min_sdk > before.min_sdk:
                         return replace(result, status="refused", reason="minimum_sdk_increased",
                                        message=f"The minimum Android API rose from {before.min_sdk} to {after.min_sdk}.")
+                if reject_target_sdk_decrease:
+                    if before.target_sdk is None or after.target_sdk is None:
+                        return replace(result, status="unknown", reason="target_sdk_unknown",
+                                       message="Could not read the target Android API from both APKs.")
+                    if after.target_sdk < before.target_sdk:
+                        return replace(result, status="refused", reason="target_sdk_decreased",
+                                       message=f"The target Android API fell from {before.target_sdk} to {after.target_sdk}.")
                 if reject_native_abi_loss:
                     if before.native_abis is None or after.native_abis is None:
                         return replace(result, status="unknown", reason="native_abis_unknown",
@@ -998,6 +1005,7 @@ POLICY_FIELDS = {
     "reject_test_only": (bool, bool),
     "require_modern_signature": (bool, bool),
     "reject_min_sdk_increase": (bool, bool),
+    "reject_target_sdk_decrease": (bool, bool),
     "reject_native_abi_loss": (bool, bool),
 }
 MAX_POLICY_BYTES = 64 * 1024
@@ -1095,6 +1103,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="refuse an update that reduces packaged native ABI coverage relative to the baseline")
     p.add_argument("--reject-min-sdk-increase", action="store_true",
                    help="refuse an update that raises the minimum Android API of the baseline APK")
+    p.add_argument("--reject-target-sdk-decrease", action="store_true",
+                   help="refuse an update that lowers the target Android API of the baseline APK")
     p.add_argument("--max-apk-growth-bytes", type=apk_growth_limit, metavar="BYTES",
                    help="refuse a candidate that grows by more than this many bytes (comparison only)")
     p.add_argument("--max-apk-bytes", type=apk_size_limit, metavar="BYTES",
@@ -1157,6 +1167,8 @@ def main(argv: list[str] | None = None) -> int:
         p.error("--reject-native-abi-loss requires two APKs")
     if args.reject_min_sdk_increase and (args.check_setup or args.inspect is not None):
         p.error("--reject-min-sdk-increase requires two APKs")
+    if args.reject_target_sdk_decrease and (args.check_setup or args.inspect is not None):
+        p.error("--reject-target-sdk-decrease requires two APKs")
     if args.allow_added_permission and not args.reject_added_permissions:
         p.error("--allow-added-permission requires --reject-added-permissions")
     if args.reject_added_permissions and (args.check_setup or args.inspect is not None):
@@ -1235,6 +1247,7 @@ def main(argv: list[str] | None = None) -> int:
                              reject_debuggable=args.reject_debuggable,
                              require_modern_signature=args.require_modern_signature, reject_test_only=args.reject_test_only,
                              reject_min_sdk_increase=args.reject_min_sdk_increase,
+                             reject_target_sdk_decrease=args.reject_target_sdk_decrease,
                              reject_native_abi_loss=args.reject_native_abi_loss,
                              denied_permissions=set(args.deny_permission or ()), show_permissions=args.show_permissions,
                              allowed_permissions=(None if args.allowed_permissions is None
@@ -1268,7 +1281,7 @@ def main(argv: list[str] | None = None) -> int:
             report[side].pop("declared_permissions")
             report[side].pop("size_bytes")
             report[side].pop("version_name")
-            if args.minimum_target_sdk is None:
+            if args.minimum_target_sdk is None and not args.reject_target_sdk_decrease:
                 report[side].pop("target_sdk")
             if not args.reject_debuggable:
                 report[side].pop("debuggable")

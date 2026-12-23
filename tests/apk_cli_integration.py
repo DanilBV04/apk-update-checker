@@ -56,7 +56,7 @@ def build_fixtures(root, aapt, signer, keytool, android_jar, *, demo=False):
             root,
         )
 
-    def build(name, version, alias=None, package="org.example.apkchecker", major="", split="", min_sdk=24, native_abi=None, debuggable=False, signing_options=(), test_only=False, permissions=(), version_name=None):
+    def build(name, version, alias=None, package="org.example.apkchecker", major="", split="", min_sdk=24, native_abi=None, debuggable=False, signing_options=(), test_only=False, permissions=(), version_name=None, target_sdk=28):
         debug = ' android:debuggable="true"' if debuggable else ''
         test_flag = ' android:testOnly="true"' if test_only else ''
         declarations = ''.join(f'  <uses-permission android:name="{item}"/>\n' for item in permissions)
@@ -65,7 +65,7 @@ def build_fixtures(root, aapt, signer, keytool, android_jar, *, demo=False):
         manifest.write_text(
             '<manifest xmlns:android="http://schemas.android.com/apk/res/android"'
             f' package="{package}" android:versionCode="{version}"{name_attr}{major}{split}>\n'
-            f'  <uses-sdk android:minSdkVersion="{min_sdk}" android:targetSdkVersion="28"/>\n'
+            f'  <uses-sdk android:minSdkVersion="{min_sdk}" android:targetSdkVersion="{target_sdk}"/>\n'
             f'{declarations}  <application android:hasCode="false"{debug}{test_flag}/>\n'
             '</manifest>\n',
             encoding="utf-8",
@@ -108,6 +108,7 @@ def build_fixtures(root, aapt, signer, keytool, android_jar, *, demo=False):
     tool([*signer, "verify", multi_signer], root)
     split = build("split", 8, "first", split=' split="config.en"')
     tool([*signer, "verify", split], root)
+    build("lower-target-candidate", 8, "first", target_sdk=27)
     build("native-candidate", 8, "first", native_abi="arm64-v8a")
     build("native-baseline-x86", 7, "first", native_abi="x86_64")
     build("debuggable-candidate", 8, "first", debuggable=True)
@@ -464,6 +465,22 @@ def exercise(root, build_tools, android_jar, *, checker, demo=False):
             root / "permissions-before.apk", root / "permissions-after.apk",
             (0, "pass", "file_checks_passed"), ["--reject-min-sdk-increase"])
     print("PASS: minimum Android API release gate detects dropped platform support")
+    lower_target = root / "lower-target-candidate.apk"
+    compare(checker, root, build_tools, "target SDK may decrease without opt-in",
+            installed, lower_target, (0, "pass", "file_checks_passed"), [])
+    _, report = compare(checker, root, build_tools, "lower target SDK refused by release gate",
+                        installed, lower_target, (1, "refused", "target_sdk_decreased"),
+                        ["--reject-target-sdk-decrease"])
+    if (report["installed"].get("target_sdk"), report["candidate"].get("target_sdk")) != (28, 27):
+        raise RuntimeError(f"Incorrect reported target SDK regression: {report}")
+    compare(checker, root, build_tools, "unchanged target SDK accepted by release gate",
+            installed, newer, (0, "pass", "file_checks_passed"), ["--reject-target-sdk-decrease"])
+    target_policy = root / "Target SDK policy.json"
+    target_policy.write_text('{"reject_target_sdk_decrease":true}', encoding="utf-8")
+    compare(checker, root, build_tools, "lower target SDK refused by reusable policy",
+            installed, lower_target, (1, "refused", "target_sdk_decreased"), ["--policy", target_policy])
+    print("PASS: baseline target SDK regression gate and reusable policy")
+
     compare(checker, root, build_tools, "existing x86 coverage lost",
             root / "native-baseline-x86.apk", root / "native-candidate.apk",
             (1, "refused", "native_abi_lost"), ["--reject-native-abi-loss"])
