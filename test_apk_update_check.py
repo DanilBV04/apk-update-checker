@@ -458,6 +458,51 @@ class CheckerTests(unittest.TestCase):
                     archive.writestr(name, "fixture")
             self.assertEqual(check.read_native_abis(apk), ("arm64-v8a", "x86_64"))
 
+    def test_native_abi_inventory_uses_original_zip_member_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = Path(tmp) / "native-fixture.apk"
+            with ZipFile(apk, "w") as archive:
+                archive.writestr("lib/arm64-v8a/libother.so", "fixture")
+                archive.writestr("lib/x86_64/libreal.so", "fixture")
+            # Modify bytes after zipfile writes them so Windows does not
+            # normalize separators while constructing the test archive.
+            apk.write_bytes(apk.read_bytes().replace(b"lib/arm64-v8a/libother.so",
+                                                      b"lib\\arm64-v8a\\libother.so"))
+            self.assertEqual(check.read_native_abis(apk), ("x86_64",))
+
+    def test_malformed_archive_member_names_return_cli_unknown(self):
+        manifest = "E: manifest (line=1)\n"
+        badging = "package: name='org.example.app' versionCode='8'\n"
+        signer = "Number of signers: 1\nSigner #1 certificate SHA-256 digest: " + "a" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = Path(tmp) / "candidate.apk"
+            with ZipFile(apk, "w") as archive:
+                archive.writestr("lib/arm64-v8a/libx.soXjunk", "fixture")
+            original = apk.read_bytes()
+            nul_name = original.replace(b"lib/arm64-v8a/libx.soXjunk",
+                                        b"lib/arm64-v8a/libx.so\x00junk")
+            bad_utf8 = bytearray(original)
+            # Flag the member UTF-8 then replace its first filename byte
+            # with an illegal UTF-8 leading byte in local and central headers.
+            for signature, flag_offset, name_offset in ((b"PK\x03\x04", 6, 30),
+                                                         (b"PK\x01\x02", 8, 46)):
+                offset = bad_utf8.index(signature)
+                bad_utf8[offset + flag_offset + 1] |= 8
+                bad_utf8[offset + name_offset] = 255
+            for damaged in (nul_name, bytes(bad_utf8)):
+                apk.write_bytes(damaged)
+                responses = [subprocess.CompletedProcess([], 0, item) for item in
+                             (manifest, badging, signer)]
+                with patch.object(check, "sdk_commands", return_value=(["aapt"], ["apksigner"])), \
+                     patch.object(check.subprocess, "run", side_effect=responses), \
+                     contextlib.redirect_stdout(io.StringIO()) as output:
+                    rc = check.main(["--inspect", str(apk), "--device-abi", "arm64-v8a", "--json"])
+                report = json.loads(output.getvalue())
+                self.assertEqual((rc, report["status"], report["reason"]),
+                                 (2, "unknown", "cannot_inspect"))
+                self.assertIsNone(report["candidate"])
+                self.assertNotIn(str(apk), report["message"])
+
     def test_device_abis_accept_any_declared_match_or_no_standard_libraries(self):
         for libraries, expected in (
                 (("arm64-v8a",), (0, "file_checks_passed")),
