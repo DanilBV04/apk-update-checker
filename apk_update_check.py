@@ -381,7 +381,7 @@ def abi_name(value: str) -> str:
 
 def read_native_abis(path: Path) -> tuple[str, ...]:
     try:
-        with ZipFile(path) as archive:
+        with regular_apk_source(path) as source, ZipFile(source) as archive:
             matches = (NATIVE_LIBRARY.fullmatch(file.filename) for file in archive.infolist() if not file.is_dir())
             return tuple(sorted({match[1] for match in matches if match and ABI.fullmatch(match[1])}))
     except (BadZipFile, OSError):
@@ -390,6 +390,21 @@ def read_native_abis(path: Path) -> tuple[str, ...]:
 
 def needs_portable_apk_path(path: Path) -> bool:
     return os.name == "nt" and not str(path).isascii()
+
+
+@contextmanager
+def regular_apk_source(path: Path):
+    # A path checked as a regular file can be replaced before open. Never wait
+    # for a pipe writer on POSIX; validate the descriptor before reading.
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("Expected a regular APK file")
+        with os.fdopen(fd, "rb", closefd=False) as source:
+            yield source
+    finally:
+        os.close(fd)
 
 
 def apk_file_stamp(path: Path) -> tuple[int, ...]:
@@ -424,7 +439,8 @@ def inspect(path: Path, commands: tuple[list[str], list[str]], *, tool_timeout: 
         try:
             with tempfile.TemporaryDirectory(prefix="apk-checker-path-") as folder:
                 copy = Path(folder) / "input.apk"
-                shutil.copyfile(path, copy)
+                with regular_apk_source(path) as source, copy.open("wb") as target:
+                    shutil.copyfileobj(source, target, 1024 * 1024)
                 size = copy.stat().st_size
                 return replace(inspect_with_tools(copy, commands, tool_timeout, cwd=copy.parent), size_bytes=size)
         except OSError:
@@ -594,7 +610,7 @@ def snapshot_candidate(candidate: Path, snapshot: Path) -> str:
     if not candidate.is_file():
         raise OSError("Expected a regular APK file")
     digest = hashlib.sha256()
-    with stable_apk(candidate), candidate.open("rb") as source, snapshot.open("wb") as copy:
+    with stable_apk(candidate), regular_apk_source(candidate) as source, snapshot.open("wb") as copy:
         while chunk := source.read(1024 * 1024):
             digest.update(chunk)
             copy.write(chunk)
