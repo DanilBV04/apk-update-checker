@@ -205,7 +205,7 @@ If you know the architectures the device supports, supply their Android ABI name
 python apk_update_check.py installed.apk candidate.apk --device-abi arm64-v8a --device-abi armeabi-v7a
 ```
 
-This checks the [standard APK native library locations](https://developer.android.com/ndk/guides/abis#native-code-in-app-packages) only. If the candidate has libraries there but none match a supplied ABI, the checker refuses it (`device_abi_mismatch`). An APK without standard packaged libraries isn’t refused by this check. This does not validate library contents, nonstandard loaders, or general device compatibility.
+This checks the [standard APK native library locations](https://developer.android.com/ndk/guides/abis#native-code-in-app-packages) only. It matches original ZIP member paths, not names normalized by the host operating system. An embedded NUL or undecodable ZIP member name stops inspection with `cannot_inspect` rather than producing a misleading ABI list or a traceback. If the candidate has libraries there but none match a supplied ABI, the checker refuses it (`device_abi_mismatch`). An APK without standard packaged libraries isn’t refused by this check. This does not validate library contents, nonstandard loaders, or general device compatibility.
 
 You can use both options with a single APK, without an installed-build file:
 

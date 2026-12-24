@@ -382,9 +382,14 @@ def abi_name(value: str) -> str:
 def read_native_abis(path: Path) -> tuple[str, ...]:
     try:
         with regular_apk_source(path) as source, ZipFile(source) as archive:
-            matches = (NATIVE_LIBRARY.fullmatch(file.filename) for file in archive.infolist() if not file.is_dir())
+            names = [entry.orig_filename for entry in archive.infolist()]
+            # ZipInfo.filename strips NUL suffixes and can normalize path
+            # separators on Windows. Do not invent a standard Android path.
+            if any("\x00" in name for name in names):
+                raise InspectionError("The APK contains an invalid archive member name.")
+            matches = (NATIVE_LIBRARY.fullmatch(name) for name in names)
             return tuple(sorted({match[1] for match in matches if match and ABI.fullmatch(match[1])}))
-    except (BadZipFile, OSError):
+    except (BadZipFile, OSError, UnicodeDecodeError):
         raise InspectionError("Could not read the APK’s native library directory.") from None
 
 
