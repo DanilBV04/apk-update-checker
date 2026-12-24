@@ -1043,6 +1043,55 @@ class CheckerTests(unittest.TestCase):
             self.assertEqual((report.status, report.reason), ("unknown", "apk_changed"))
             self.assertIsNone(report.apk_sha256)
 
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "POSIX named pipes are unavailable")
+    def test_apk_snapshot_cannot_hang_on_fifo_path_swap(self):
+        # Exercise the CLI in a subprocess so the regression would be a
+        # bounded test failure, not a stuck test suite.
+        script = """
+import os, sys
+from pathlib import Path
+from unittest.mock import patch
+import apk_update_check as check
+
+path = Path(sys.argv[1])
+original_path_open, original_os_open = Path.open, os.open
+def replace_input(value):
+    if Path(value) == path and path.is_file():
+        path.unlink()
+        os.mkfifo(path)
+def swap_path_open(self, *args, **kwargs):
+    replace_input(self)
+    return original_path_open(self, *args, **kwargs)
+def swap_os_open(value, *args, **kwargs):
+    replace_input(value)
+    return original_os_open(value, *args, **kwargs)
+
+with patch.object(Path, 'open', swap_path_open), patch.object(os, 'open', swap_os_open), \
+     patch.object(check, 'sdk_commands', side_effect=AssertionError('SDK must not start')):
+    sys.exit(check.main(['--inspect', str(path), '--show-sha256', '--json']))
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "candidate.apk"
+            path.write_bytes(b"fixture")
+            result = subprocess.run([sys.executable, "-c", script, str(path)],
+                                    cwd=Path(check.__file__).resolve().parent,
+                                    capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["reason"], "apk_changed")
+        self.assertIsNone(report["candidate"])
+        self.assertNotIn("apk_sha256", report)
+
+    def test_regular_apk_source_refuses_nonregular_descriptor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "candidate.apk"
+            path.write_bytes(b"fixture")
+            with patch.object(check.os, "fstat", return_value=type("Stat", (), {"st_mode": 0o010000})()):
+                with self.assertRaisesRegex(OSError, "regular APK"):
+                    with check.regular_apk_source(path):
+                        self.fail("Nonregular descriptor was accepted")
+            self.assertEqual(path.read_bytes(), b"fixture")
+
     def test_release_policy_applies_to_cli_checks(self):
         signer = "a" * 64
         policy = {
